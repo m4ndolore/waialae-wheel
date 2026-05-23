@@ -25,6 +25,12 @@ const defaultState = {
   activeGame: 'lowNet',
   activeTab: 'setup',
   maxPresses: 0,
+  pressRules: {
+    frontDouble: { mode: 'each', front9: false, hole9: true, back9: false, hole18: true },
+    backDouble:  { mode: 'each', back9: false, hole18: true },
+    frontErase:  { front9: true, hole9: true, back9: true, hole18: false },
+    backErase:   { back9: true, hole18: false }
+  },
   scores: blankScores(5),
   savedGroups: []
 };
@@ -35,6 +41,7 @@ if (!state.activeTab) state.activeTab = 'setup';
 if (!state.savedGroups) state.savedGroups = [];
 if (state.hcpLocked === undefined) state.hcpLocked = false;
 if (state.maxPresses === undefined) state.maxPresses = 0;
+if (!state.pressRules) state.pressRules = structuredClone(defaultState.pressRules);
 
 function syncViewportHeight() {
   document.documentElement.style.setProperty('--app-height', `${window.innerHeight}px`);
@@ -94,6 +101,7 @@ function save() {
       state = JSON.parse(idbData);
       if (!state.activeTab) state.activeTab = 'setup';
       if (!state.savedGroups) state.savedGroups = [];
+      if (!state.pressRules) state.pressRules = structuredClone(defaultState.pressRules);
       switchTab(state.activeTab);
     }
   }
