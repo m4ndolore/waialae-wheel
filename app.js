@@ -229,7 +229,14 @@ function runSegment(game, matchIndex, name, start, end, value, pressable) {
     if (r === null) continue;
     active.forEach(line => {
       if (h < line.start || h > line.end) return;
-      const prev = h === line.start ? 0 : (line.status[h-1] ?? 0);
+      let prev = 0;
+      if (h > line.start) {
+        // Walk back to find the most recent hole with a stored status,
+        // in case intermediate holes were skipped (no scores entered).
+        for (let p = h - 1; p >= line.start; p--) {
+          if (line.status[p] !== undefined) { prev = line.status[p]; break; }
+        }
+      }
       line.status[h] = prev + r;
     });
     if (pressable) {
@@ -246,122 +253,143 @@ function runSegment(game, matchIndex, name, start, end, value, pressable) {
   return lines;
 }
 
-function buildLines(game, matchIndex) {
-  const front = runSegment(game, matchIndex, 'Front', 1, 9, state.baseBet, true);
-  const back = runSegment(game, matchIndex, 'Back', 10, 18, state.baseBet, true);
-  const overall = runSegment(game, matchIndex, 'Overall', 1, 18, state.baseBet * 2, false);
+// Master spec v1.0 (12 Dec 2026). Keep in sync with tests/settlement.test.js.
+// WIN = positive, LOSS = negative, TIE = 0, from the press winner's perspective.
+function qualifyPress(mainFromWinner, closeFromWinner, stake) {
+  if (closeFromWinner > 0) return 2 * stake;
+  if (closeFromWinner === 0 && mainFromWinner >= 0) return stake;
+  return 0;
+}
 
-  // ── Front press: hole 9 lifecycle ──
-  // Determine pressWinningTeam from each press's own standing.
-  // status > 0 → teamA winning press. status < 0 → teamB winning.
-  // pressWinningTeam "won the hole" iff sign(standing) === sign(holeResult).
+function pressOutCap(secondMain, secondPayout, backPressPayouts) {
+  if (!secondMain) return 0;
+  const group = secondPayout + backPressPayouts;
+  if (group * secondMain < 0) return -group;
+  return 0;
+}
+
+function buildLines(game, matchIndex) {
+  const stake = state.baseBet;
+  const front = runSegment(game, matchIndex, 'Front', 1, 9, stake, true);
+  const back = runSegment(game, matchIndex, 'Back', 10, 18, stake, true);
+  const overall = runSegment(game, matchIndex, 'Overall', 1, 18, stake * 2, false);
+
+  const frontMain = front.find(l => l.kind === 'main');
+  const backMain = back.find(l => l.kind === 'main');
+  const firstMain = frontMain?.status[9];
+  const secondMain = backMain?.status[18];
   const h9 = resultForHole(8, game, matchIndex);
+  const h18 = resultForHole(17, game, matchIndex);
+
+  // First-nine presses: qualify on front main + hole 9, then carry.
+  // Winning the closing hole rescues a lost main (double & carry).
   front.forEach(line => {
     if (line.kind !== 'press') return;
     if (h9 === null) return;
 
     const pressStanding = line.status[9] ?? 0;
-
-    // Tied press at hole 9 → closed permanently, does not carry
     if (pressStanding === 0) {
       line.final = {state: 'pushed at 9', amount: 0};
       return;
     }
 
-    const pwSign = Math.sign(pressStanding);
-    const pwWonH9 = Math.sign(h9) === pwSign;
-    const pwLostH9 = Math.sign(h9) === -pwSign;
-
-    if (pwWonH9) {
-      // pressWinningTeam won hole 9 → double and carry to back-9 gate
-      line.value *= 2;
-      line.note = 'doubled at 9';
-    } else if (pwLostH9) {
-      // pressWinningTeam lost hole 9 → erased
+    const w = Math.sign(pressStanding);
+    const v = qualifyPress(w * (firstMain ?? 0), w * h9, stake);
+    if (v === 0) {
       line.final = {state: 'erased at 9', amount: 0};
       return;
-    } else {
-      // hole 9 tied → carry at current value
-      line.note = 'carried at 9';
     }
 
-    // Lock press and mark for back-9 gate
     line.carried = true;
-    line.pressWinnerSign = pwSign;
+    line.pressWinnerSign = w;
+    line.carriedValue = v;
+    line.value = v;
+    line.note = v === 2 * stake ? 'doubled at 9' : 'carried at 9';
   });
 
-  // ── Front press: back-9 gate ──
-  // Uses BACK_9 main line result for the same scoring category.
-  // Evaluated from pressWinningTeam's perspective.
-  const backMain = back.find(l => l.kind === 'main');
-  const backResult = backMain?.status[18];
+  // Carried first-nine presses: lose the back main → dead.
+  // Win or tie the back, then win 18 → double, else retain. Lose 18 still pays.
   front.forEach(line => {
     if (line.kind !== 'press' || line.final || !line.carried) return;
-    if (backResult === undefined) return; // back 9 not complete
+    if (secondMain === undefined) return;
 
-    const pwSign = line.pressWinnerSign;
-
-    if (backResult === 0) {
-      // back tied → pay at current value
-      line.final = {state: 'paid (tied back)', amount: pwSign > 0 ? line.value : -line.value};
+    const w = line.pressWinnerSign;
+    if (w * secondMain < 0) {
+      line.final = {state: 'erased (lost back)', amount: 0};
       return;
     }
+    if (h18 === null) return;
 
-    if (Math.sign(backResult) === pwSign) {
-      // pressWinningTeam won back → double and pay
-      line.value *= 2;
-      line.final = {state: 'doubled (won back)', amount: pwSign > 0 ? line.value : -line.value};
+    if (w * h18 > 0) {
+      line.value = 2 * line.carriedValue;
+      line.note = (line.note ? line.note + ', ' : '') + 'doubled at 18';
+      line.final = {state: 'doubled at 18', amount: w * line.value};
     } else {
-      // pressWinningTeam lost back → erased
-      line.final = {state: 'erased (lost back)', amount: 0};
+      line.final = {state: 'paid at 18', amount: w * line.carriedValue};
     }
   });
 
-  // ── Back press: hole 18 lifecycle ──
-  // Separate from front press lifecycle. Uses hole 18 result only.
-  const h18 = resultForHole(17, game, matchIndex);
+  // New second-nine presses: qualify on back main + hole 18. Lose 18 erases.
   back.forEach(line => {
     if (line.kind !== 'press' || line.final) return;
-    if (h18 === null) return;
+    if (secondMain === undefined || h18 === null) return;
 
     const pressStanding = line.status[18] ?? 0;
-
-    // Tied press at hole 18 → closed permanently
     if (pressStanding === 0) {
       line.final = {state: 'pushed at 18', amount: 0};
       return;
     }
 
-    const pwSign = Math.sign(pressStanding);
-    const pwWonH18 = Math.sign(h18) === pwSign;
-    const pwLostH18 = Math.sign(h18) === -pwSign;
-
-    if (pwWonH18) {
-      // pressWinningTeam won hole 18 → double and pay
-      line.value *= 2;
-      line.final = {state: 'doubled at 18', amount: pwSign > 0 ? line.value : -line.value};
-    } else if (pwLostH18) {
-      // pressWinningTeam lost hole 18 → erased
+    const w = Math.sign(pressStanding);
+    const v = qualifyPress(w * secondMain, w * h18, stake);
+    if (v === 0) {
       line.final = {state: 'erased at 18', amount: 0};
-    } else {
-      // hole 18 tied → pay at current value
-      line.final = {state: 'paid at 18', amount: pwSign > 0 ? line.value : -line.value};
+      return;
     }
+    line.value = v;
+    line.note = v === 2 * stake ? 'doubled at 18' : 'paid at 18';
+    line.final = {state: line.note, amount: w * v};
   });
 
-  // ── Main line settlement (unchanged) ──
   [...front, ...back, ...overall].forEach(line => {
     if (line.kind !== 'main') return;
     const fs = line.status[line.end];
     if (fs === undefined) return;
     line.final = {state:'settled', amount: fs > 0 ? line.value : fs < 0 ? -line.value : 0};
   });
-  return [...front, ...back, ...overall];
+
+  const lines = [...front, ...back, ...overall];
+
+  // No press-out: second main + new back presses cannot reverse the main winner.
+  // Cap is a visible adjustment; carried front presses and overall are uncapped.
+  const unsettledBackPress = back.some(l => l.kind === 'press' && !l.final);
+  if (backMain?.final && secondMain !== undefined && !unsettledBackPress) {
+    const secondPayout = backMain.final.amount || 0;
+    const backPressPayouts = back
+      .filter(l => l.kind === 'press' && l.final)
+      .reduce((s, l) => s + (l.final.amount || 0), 0);
+    const cap = pressOutCap(secondMain, secondPayout, backPressPayouts);
+    if (cap) {
+      lines.push({
+        name: 'Press-out cap',
+        kind: 'adjustment',
+        start: 18,
+        end: 18,
+        value: 0,
+        status: {},
+        final: {state: 'no press-out', amount: cap},
+        note: 'second nine cannot reverse the main'
+      });
+    }
+  }
+
+  return lines;
 }
 
 // ── Tab Navigation ────────────────────────────────────────────────
 
 function switchTab(tab) {
+  if (typeof closeNumpad === 'function') closeNumpad();
   state.activeTab = tab;
   save();
   document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
@@ -731,28 +759,31 @@ document.getElementById('numpadBackdrop').addEventListener('click', () => closeN
 
 function checkAutoAdvance() {
   const idx = state.currentHole - 1;
-  const n = +state.gameType;
   const allFilled = activePlayers().every((_, pi) => state.scores[idx][pi] !== null);
-  if (allFilled && state.currentHole < 18) {
-    renderResultsBanner();
-    clearTimeout(autoAdvanceTimer);
-    autoAdvanceTimer = setTimeout(() => {
-      state.currentHole++;
-      save(); renderScorecard();
-    }, 2000);
-  }
+  if (!allFilled) return;
+  renderResultsBanner();
+  if (state.currentHole >= 18) return;
+  clearTimeout(autoAdvanceTimer);
+  autoAdvanceTimer = setTimeout(() => {
+    state.currentHole++;
+    save(); renderScorecard();
+  }, 2000);
 }
 
 function getLineStatuses(game, matchIndex, throughHole) {
   const lines = buildLines(game, matchIndex);
-  // Group by segment: Front lines, Back lines, Overall lines
+  const onFront = throughHole <= 9;
   const segments = {};
   lines.forEach(line => {
-    if (line.final) return;
+    if (line.kind === 'adjustment') return;
+    if (line.name.startsWith('Overall')) return;
     if (throughHole < line.start) return;
+    if (onFront && !line.name.startsWith('Front')) return;
+    if (!onFront && !line.name.startsWith('Back')) return;
     const lastH = Math.max(...Object.keys(line.status).filter(h => +h <= throughHole).map(Number), 0);
-    const val = lastH ? (line.status[lastH] ?? 0) : 0;
-    const seg = line.name.startsWith('Front') ? 'F' : line.name.startsWith('Back') ? 'B' : 'O';
+    if (!lastH) return;
+    const val = line.status[lastH] ?? 0;
+    const seg = line.name.startsWith('Front') ? 'F' : 'B';
     if (!segments[seg]) segments[seg] = [];
     segments[seg].push(st(val));
   });
@@ -772,7 +803,7 @@ function renderResultsBanner() {
   banner.classList.remove('hidden');
   const matches = getMatchups();
   const throughHole = state.currentHole;
-  let html = '';
+  let html = `<div class="banner-through">As of hole ${throughHole}</div>`;
 
   matches.forEach((m, mi) => {
     const teamANames = m.teamA.map(i => pname(i).split(' ')[0]).join(' + ');
@@ -785,11 +816,11 @@ function renderResultsBanner() {
       <div class="banner-match-group">
         <div class="banner-team-label">${teamANames} vs ${teamBNames}</div>`;
 
-    const segLabels = {F:'Front', B:'Back', O:'Overall'};
+    const segLabels = {F:'Front', B:'Back'};
     ['lowNet','aggregate'].forEach(game => {
       const segs = game === 'lowNet' ? lnSegs : agSegs;
       const gameLabel = game === 'lowNet' ? 'Low' : 'Agg';
-      ['F','B','O'].forEach(seg => {
+      ['F','B'].forEach(seg => {
         if (!segs[seg]) return;
         const display = segs[seg].map(v => {
           const cls = v.includes('UP') ? 'win' : v.includes('DN') ? 'loss' : 'push';
@@ -806,7 +837,9 @@ function renderResultsBanner() {
     html += `</div>`;
   });
 
-  html += `<div class="banner-advance"><button class="btn-stay" id="btnStay">Stay on hole</button></div>`;
+  if (state.currentHole < 18) {
+    html += `<div class="banner-advance"><button class="btn-stay" id="btnStay">Stay on hole</button></div>`;
+  }
   banner.innerHTML = html;
   document.getElementById('btnStay')?.addEventListener('click', () => {
     clearTimeout(autoAdvanceTimer);
@@ -864,7 +897,7 @@ function renderAtRiskBanner() {
     });
     if (pressCount > 0) {
       banner.classList.remove('hidden');
-      banner.innerHTML = `<strong>Hole 9 approaching</strong> &mdash; ${pressCount} front press${pressCount > 1 ? 'es' : ''} at risk.<br>Press winner wins 9 = double &amp; carry. Loses = erased. Tied press = closed.`;
+      banner.innerHTML = `<strong>Hole 9 approaching</strong> &mdash; ${pressCount} front press${pressCount > 1 ? 'es' : ''} at risk.<br>Win 9 = double &amp; carry (rescues a lost front). Lose 9 = erased. Tied press = closed. Tied 9 carries if the press winner won or tied the front.`;
       return;
     }
   }
@@ -874,12 +907,14 @@ function renderAtRiskBanner() {
     matches.forEach((_, mi) => {
       ['lowNet','aggregate'].forEach(game => {
         const lines = buildLines(game, mi);
-        pressCount += lines.filter(l => l.kind === 'press' && l.name.startsWith('Back') && !l.final).length;
+        pressCount += lines.filter(l =>
+          l.kind === 'press' && !l.final && (l.name.startsWith('Back') || l.carried)
+        ).length;
       });
     });
     if (pressCount > 0) {
       banner.classList.remove('hidden');
-      banner.innerHTML = `<strong>Hole 18 approaching</strong> &mdash; ${pressCount} back press${pressCount > 1 ? 'es' : ''} at risk.<br>Press winner wins 18 = double &amp; pay. Loses = erased. Tie = pay.`;
+      banner.innerHTML = `<strong>Hole 18 approaching</strong> &mdash; ${pressCount} press${pressCount > 1 ? 'es' : ''} at risk.<br>New back press: win 18 = double, lose 18 = erased, tie 18 pays if they won or tied the back. Carried front press: lose the back = dead; win 18 = double, else pay.`;
       return;
     }
   }
@@ -1030,6 +1065,21 @@ function renderDetailLines() {
   let html = '';
   let pressDepth = 0;
   lines.forEach((line, li) => {
+    if (line.kind === 'adjustment') {
+      const amt = line.final?.amount || 0;
+      const fCls = amt > 0 ? 'positive' : amt < 0 ? 'negative' : '';
+      html += `
+        <div class="detail-line-card adjustment" data-line="${li}">
+          <div class="detail-line-header">
+            <div class="detail-line-info">
+              <div class="detail-line-name">${line.name}</div>
+              <div class="detail-line-meta">${line.note || line.final?.state || ''}</div>
+            </div>
+            <span class="detail-line-status ${fCls}">${amt >= 0 ? '+' : ''}$${amt}</span>
+          </div>
+        </div>`;
+      return;
+    }
     if (line.kind === 'press') pressDepth = Math.min(pressDepth + 1, 2);
     else pressDepth = 0;
 
@@ -1202,7 +1252,7 @@ function renderSettlement() {
       gd.lines.forEach(l => {
         const wiped = l.final.amount === 0 && l.kind === 'press';
         const doubled = l.note && l.note.includes('doubled');
-        const lCls = wiped ? 'wiped' : doubled ? 'doubled' : '';
+        const lCls = l.kind === 'adjustment' ? 'adjustment' : wiped ? 'wiped' : doubled ? 'doubled' : '';
         const aCls = l.final.amount > 0 ? 'positive' : l.final.amount < 0 ? 'negative' : '';
         html += `
           <div class="settlement-line ${lCls}">
@@ -1577,7 +1627,10 @@ let feedbackType = 'feature';
 function openFeedback() {
   syncViewportHeight();
   document.body.classList.add('feedback-open');
-  document.getElementById('feedbackPanel').classList.remove('feedback-hidden');
+  const panel = document.getElementById('feedbackPanel');
+  panel.classList.remove('feedback-hidden');
+  panel.removeAttribute('inert');
+  panel.setAttribute('aria-hidden', 'false');
   document.getElementById('feedbackBackdrop').classList.remove('feedback-hidden');
   document.getElementById('feedbackFab').classList.add('fb-open');
   document.getElementById('feedbackMessage').value = '';
@@ -1590,7 +1643,10 @@ function openFeedback() {
 
 function closeFeedback() {
   document.body.classList.remove('feedback-open');
-  document.getElementById('feedbackPanel').classList.add('feedback-hidden');
+  const panel = document.getElementById('feedbackPanel');
+  panel.classList.add('feedback-hidden');
+  panel.setAttribute('inert', '');
+  panel.setAttribute('aria-hidden', 'true');
   document.getElementById('feedbackBackdrop').classList.add('feedback-hidden');
   document.getElementById('feedbackFab').classList.remove('fb-open');
 }
