@@ -63,43 +63,51 @@ Presses can themselves go 2-down, triggering additional presses. This can cascad
 
 ### Press Perspective
 
-Each press determines its own **pressWinningTeam** — the team currently winning that specific press based on the holes it covers. All lifecycle rules (hole 9, back-9 gate, hole 18) evaluate from the pressWinningTeam's perspective. If a press is tied at its checkpoint, it closes with payout 0.
+Each press determines its own **pressWinningTeam** — the team currently winning that specific press based on the holes it covers. Qualification, carry, and hole 18 evaluate from that team's perspective. A tied press never pays.
+
+## Qualification (new press on a nine)
+
+From the press winner's perspective, against that nine's main and closing hole:
+
+| Main | Lose close | Tie close | Win close |
+|------|------------|-----------|-----------|
+| Win  | $0         | $10       | $20       |
+| Tie  | $0         | $10       | $20       |
+| Lose | $0         | $0        | $20       |
+
+Winning the closing hole **rescues** a lost main: the press doubles and, on the front, carries. Losing the main kills a press that also ties or loses the close.
 
 ## Front Press Lifecycle
 
-### Step 1: Hole 9
+First-nine qualifying presses **carry**. They do not settle at the turn.
 
-At the end of hole 9, evaluate each front press's standing over its own holes:
+- **Press is tied at 9** → Closed. Payout 0. Does not carry.
+- **Qualify to $20** (won 9) → Doubled, carries.
+- **Qualify to $10** (tied 9, did not lose the front) → Carries at $10.
+- **Qualify to $0** → Erased at 9.
 
-- **Press is tied** → Closed permanently. Payout 0. Does not carry.
-- **pressWinningTeam wins hole 9** → Press value **doubles**, and the press **carries** to the back-9 gate.
-- **pressWinningTeam loses hole 9** → Press is **erased**. Payout 0.
-- **Hole 9 is tied** → Press **carries** at current value to the back-9 gate.
+After the back 9, from the press winner:
 
-### Step 2: Back-9 Gate
-
-After the back 9 is complete, evaluate the **Back 9 main line result** (same scoring category as the press) from the pressWinningTeam's perspective:
-
-- **pressWinningTeam wins the back** → Press value **doubles** again and pays.
-- **pressWinningTeam ties the back** → Press **pays at current value**.
-- **pressWinningTeam loses the back** → Press is **erased**. Payout 0.
-
-A front press doubled at hole 9 can double again at the back-9 gate — paying at 4× original value.
+- **Lost the back main** → Dead. Payout 0, even if they win 18.
+- **Won or tied the back, win 18** → Double the carried value (up to $40).
+- **Won or tied the back, tie or lose 18** → Pay the carried value. Losing 18 does not kill a surviving carried press.
 
 ## Back Press Lifecycle
 
-At the end of hole 18, evaluate each back press's standing over its own holes:
+New second-nine presses qualify on the back main and hole 18. They do not carry.
 
-- **Press is tied** → Closed permanently. Payout 0.
-- **pressWinningTeam wins hole 18** → Press value **doubles** and pays.
-- **pressWinningTeam loses hole 18** → Press is **erased**. Payout 0.
-- **Hole 18 is tied** → Press **pays at current value**.
+- **Press is tied at 18** → Closed. Payout 0.
+- **Win 18** → $20 (rescues a lost back).
+- **Tie 18 and did not lose the back** → $10.
+- **Lose 18, or tie 18 after losing the back** → Erased.
 
-The full Back 9 match result does **not** gate back presses. Only hole 18 matters.
+## No Press-Out
+
+The back main plus new back presses cannot produce a net loss for the team that won the back main. If they would reverse that winner, settlement adds a **Press-out cap** line that zeros the group. Carried front presses, overall, and the front main are not capped. A tied back main has no cap.
 
 ## Why These Rules Matter
 
-Hole 9 and hole 18 are the pivotal moments. A team winning a front press gets rewarded if they also win hole 9 (double and carry), but risks erasure if they lose it. The back-9 gate then creates a second high-stakes checkpoint. Back presses hinge entirely on hole 18. These rules create drama at the turn and the closing hole — the most important moments in the round.
+Hole 9 and hole 18 decide qualification. A press winner who loses the nine can still double by winning the closing hole. Carried front presses can go $0 / $10 / $20 / $40. New back presses cannot press out a won nine.
 
 ## Scale of Action
 

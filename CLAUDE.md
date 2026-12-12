@@ -41,8 +41,11 @@ Three files, flat structure:
 - **5-player:** 2 wheel players create 3 matches against the 3 combinations of the other 3 players
 - **Dots:** Lowest handicap gets zero; others receive strokes on holes where their handicap difference ≥ hole's difficulty index
 - **Auto-press:** Each line (main or press) can spawn at most one child press, triggered when either team goes 2 down. Once a line has spawned its press, it never spawns another regardless of subsequent status changes. Only FRONT_9 and BACK_9 lines create presses. No OVERALL presses.
-- **Press perspective:** Each press determines its `pressWinningTeam` from its own running status. All lifecycle gates evaluate from that team's perspective.
-- **Front press hole 9:** Tied press = closed (payout 0, no carry). pressWinningTeam wins hole 9 = double & carry. pressWinningTeam loses hole 9 = erased. Hole 9 tied = carry at current value.
-- **Front press back-9 gate:** Uses BACK_9 main line result for same scoring category. pressWinningTeam wins back = double & pay. Ties back = pay at value. Loses back = erased.
-- **Back press hole 18:** Tied press = closed (payout 0). pressWinningTeam wins hole 18 = double & pay. pressWinningTeam loses hole 18 = erased. Hole 18 tied = pay at value.
-- **Base bets:** Front $baseBet, Back $baseBet, Overall $baseBet×2; settle flat (win/lose/push, not by margin)
+- **Press perspective:** Each press determines its `pressWinningTeam` from its own running status. Qualification and carry evaluate from that team's perspective.
+- **Qualification (new press on a nine):** From the press winner: win the closing hole → 2× stake (rescues a lost main). Tie the closing hole and not lose the main → stake. Otherwise 0. Tied presses pay 0 and do not carry.
+- **Carried front press:** Qualifying first-nine presses carry; they do not settle at the turn. Lose the back main → dead. Win or tie the back, then win 18 → double the carried value; otherwise retain. Losing 18 does not kill a surviving carried press.
+- **New back press:** Qualify on the back main and hole 18. Lose 18 → erased. A tied press at 18 pays 0.
+- **No press-out:** Second-nine main + new back presses cannot produce a net loss for the main winner. If they would reverse the main, clamp that group to 0 with a visible "Press-out cap" adjustment. Do not cap carried front presses, overall, or the front main. Tied back main: no cap.
+- **Base bets:** Front $baseBet, Back $baseBet, Overall $baseBet×2; settle flat (win/lose/push, not by margin). Overall is the signed sum of the two mains; no overall presses.
+- **Live score banner:** Current nine only (front on 1–9, back on 10–18). No overall rows. Standings as of the viewed hole, including after the nine has settled. Closing-hole 9/18 keep raw main and press standings visible.
+- **Source of truth:** `docs/Waialae_Master_Specification_v1.0.pdf`. Run `node tests/settlement.test.js` after settlement changes.

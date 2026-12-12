@@ -1,0 +1,176 @@
+// Pure settlement tests for Waialae Master Specification v1.0
+// Run: node tests/settlement.test.js
+
+function qualifyPress(mainFromWinner, closeFromWinner, stake) {
+  if (closeFromWinner > 0) return 2 * stake;
+  if (closeFromWinner === 0 && mainFromWinner >= 0) return stake;
+  return 0;
+}
+
+function settleFrontPress(pressStanding, firstMain, h9, secondMain, h18, stake) {
+  if (pressStanding === 0) return { amount: 0, state: 'pushed at 9', carried: false, value: stake };
+  const w = Math.sign(pressStanding);
+  const v = qualifyPress(w * firstMain, w * h9, stake);
+  if (v === 0) return { amount: 0, state: 'erased at 9', carried: false, value: stake };
+  if (secondMain === undefined || secondMain === null) {
+    return { amount: null, state: 'carried', carried: true, value: v, w };
+  }
+  if (w * secondMain < 0) return { amount: 0, state: 'erased (lost back)', carried: true, value: v, w };
+  if (h18 === null || h18 === undefined) {
+    return { amount: null, state: 'carried', carried: true, value: v, w };
+  }
+  if (w * h18 > 0) return { amount: w * (2 * v), state: 'doubled at 18', carried: true, value: 2 * v, w };
+  return { amount: w * v, state: 'paid at 18', carried: true, value: v, w };
+}
+
+function settleBackPress(pressStanding, secondMain, h18, stake) {
+  if (pressStanding === 0) return { amount: 0, state: 'pushed at 18' };
+  const w = Math.sign(pressStanding);
+  const v = qualifyPress(w * secondMain, w * h18, stake);
+  if (v === 0) return { amount: 0, state: 'erased at 18', w };
+  return { amount: w * v, state: v === 2 * stake ? 'doubled at 18' : 'paid at 18', w, value: v };
+}
+
+function pressOutCap(secondMain, secondPayout, backPressPayouts) {
+  if (!secondMain) return 0;
+  const group = secondPayout + backPressPayouts;
+  if (group * secondMain < 0) return -group;
+  return 0;
+}
+
+function settleGame({ firstMain, h9, secondMain, h18, frontPresses, backPresses, stake }) {
+  const first = Math.sign(firstMain) * stake;
+  const second = Math.sign(secondMain) * stake;
+  const overall = Math.sign(firstMain + secondMain) * 2 * stake;
+  const carried = frontPresses.map(p => settleFrontPress(p, firstMain, h9, secondMain, h18, stake).amount);
+  const neu = backPresses.map(p => settleBackPress(p, secondMain, h18, stake).amount);
+  const newSum = neu.reduce((a, b) => a + b, 0);
+  const cap = pressOutCap(secondMain, second, newSum);
+  const total = first + carried.reduce((a, b) => a + b, 0) + second + newSum + cap + overall;
+  return { first, second, overall, carried, neu, cap, total };
+}
+
+let failed = 0;
+function eq(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) {
+    failed++;
+    console.error('FAIL', name, '\n  got ', got, '\n  want', want);
+  } else {
+    console.log('ok  ', name);
+  }
+}
+
+const stake = 10;
+
+// Qualification table from press winner's perspective
+eq('qualify win+lose close', qualifyPress(1, -1, stake), 0);
+eq('qualify win+tie close', qualifyPress(1, 0, stake), 10);
+eq('qualify win+win close', qualifyPress(1, 1, stake), 20);
+eq('qualify tie+lose close', qualifyPress(0, -1, stake), 0);
+eq('qualify tie+tie close', qualifyPress(0, 0, stake), 10);
+eq('qualify tie+win close', qualifyPress(0, 1, stake), 20);
+eq('qualify lose+lose close', qualifyPress(-1, -1, stake), 0);
+eq('qualify lose+tie close', qualifyPress(-1, 0, stake), 0);
+eq('qualify lose+win close (rescue)', qualifyPress(-1, 1, stake), 20);
+
+// Dec 11 2026 aggregate (section 4)
+{
+  const r = settleGame({
+    firstMain: 2, h9: -1, secondMain: 0, h18: 1,
+    frontPresses: [0, -2], backPresses: [2, 0], stake
+  });
+  eq('dec11 agg front main', r.first, 10);
+  eq('dec11 agg fp1 push', r.carried[0], 0);
+  eq('dec11 agg fp2 lost 9 back tied', r.carried[1], -20);
+  eq('dec11 agg back main', r.second, 0);
+  eq('dec11 agg bp1 won 18', r.neu[0], 20);
+  eq('dec11 agg bp2 push', r.neu[1], 0);
+  eq('dec11 agg overall', r.overall, 20);
+  eq('dec11 agg total', r.total, 30);
+}
+
+// Dec 11 2026 low net
+{
+  const r = settleGame({
+    firstMain: 2, h9: -1, secondMain: 1, h18: 0,
+    frontPresses: [0, -2], backPresses: [-1], stake
+  });
+  eq('dec11 ln front main', r.first, 10);
+  eq('dec11 ln fp1 push', r.carried[0], 0);
+  eq('dec11 ln fp2 killed by back loss', r.carried[1], 0);
+  eq('dec11 ln back main', r.second, 10);
+  eq('dec11 ln bp1 opponents lost back tied 18', r.neu[0], 0);
+  eq('dec11 ln overall', r.overall, 20);
+  eq('dec11 ln total', r.total, 40);
+}
+
+// Earlier low net: front 1DN, winning press doubled on 9, back 2UP, presses AS+2UP, 18 tied, overall 1UP
+{
+  const r = settleGame({
+    firstMain: -1, h9: 1, secondMain: 2, h18: 0,
+    frontPresses: [2], backPresses: [0, 2], stake
+  });
+  eq('earlier ln front main', r.first, -10);
+  eq('earlier ln rescued press doubled 9', r.carried[0], 20);
+  eq('earlier ln back main', r.second, 10);
+  eq('earlier ln bp push', r.neu[0], 0);
+  eq('earlier ln bp 2up tied 18', r.neu[1], 10);
+  eq('earlier ln overall', r.overall, 20);
+  eq('earlier ln total', r.total, 50);
+}
+
+// Carried press: win back, win 18 → 4x
+{
+  const r = settleFrontPress(2, 2, 1, 2, 1, stake);
+  eq('carried double double', r.amount, 40);
+}
+
+// Carried press: lose back → dead even if win 18
+{
+  const r = settleFrontPress(2, 2, 1, -2, 1, stake);
+  eq('carried dead on lost back', r.amount, 0);
+}
+
+// New back press cannot press out a won nine
+{
+  const cap = pressOutCap(2, 10, -20);
+  eq('press-out cap', cap, 10);
+}
+{
+  const cap = pressOutCap(0, 0, -20);
+  eq('no cap when back tied', cap, 0);
+}
+
+const fs = require('fs');
+const path = require('path');
+const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+function extractFn(name) {
+  const start = appSrc.indexOf(`function ${name}(`);
+  if (start < 0) {
+    failed++;
+    console.error('FAIL missing ' + name + ' in app.js');
+    return '';
+  }
+  let i = appSrc.indexOf('{', start);
+  let depth = 0;
+  for (; i < appSrc.length; i++) {
+    if (appSrc[i] === '{') depth++;
+    else if (appSrc[i] === '}') {
+      depth--;
+      if (depth === 0) return appSrc.slice(start, i + 1);
+    }
+  }
+  return '';
+}
+function strip(s) {
+  return s.replace(/\s+/g, ' ').trim();
+}
+eq('app.js qualifyPress in sync', strip(extractFn('qualifyPress')), strip(qualifyPress.toString()));
+eq('app.js pressOutCap in sync', strip(extractFn('pressOutCap')), strip(pressOutCap.toString()));
+
+if (failed) {
+  console.error('\n' + failed + ' failed');
+  process.exit(1);
+}
+console.log('\nall passed');

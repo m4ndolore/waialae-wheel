@@ -745,6 +745,14 @@ header h1 {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: translateY(0); }
 }
+.banner-through {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--walnut-light);
+  margin-bottom: 4px;
+}
 .banner-match-group {
   padding: 8px 0;
   border-bottom: 1px solid var(--border);
@@ -765,7 +773,7 @@ header h1 {
   font-size: 13px;
 }
 .banner-label { color: var(--walnut-light); font-weight: 600; }
-.banner-result { font-weight: 700; }
+.banner-result { font-weight: 700; font-variant-numeric: tabular-nums; }
 .banner-result .win { color: var(--green-muted); }
 .banner-result .loss { color: var(--burgundy); }
 .banner-result .push { color: var(--walnut-light); }
@@ -1098,12 +1106,23 @@ header h1 {
   justify-content: space-between;
   padding: 4px 0;
   font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
 .settlement-line.wiped {
   text-decoration: line-through;
   color: var(--walnut-light);
 }
 .settlement-line.doubled { color: var(--gold-dim); }
+.settlement-line.adjustment {
+  font-style: italic;
+  color: var(--walnut-light);
+  border-top: 1px dashed var(--border);
+  margin-top: 4px;
+  padding-top: 8px;
+}
+.detail-line-card.adjustment {
+  opacity: 0.92;
+}
 
 .settlement-owed {
   padding: 10px 14px;
@@ -1234,7 +1253,11 @@ header h1 {
   background: rgba(26,58,42,0.4);
   transition: opacity 0.25s ease;
 }
-.feedback-backdrop.feedback-hidden { opacity: 0; pointer-events: none; }
+.feedback-backdrop.feedback-hidden {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
 
 .feedback-panel {
   position: fixed;
@@ -1254,7 +1277,12 @@ header h1 {
   transform: translateY(0);
   transition: transform 0.25s ease;
 }
-.feedback-panel.feedback-hidden { transform: translateY(100%); pointer-events: none; }
+.feedback-panel.feedback-hidden {
+  transform: translateY(100%);
+  pointer-events: none;
+  visibility: hidden;
+  overflow: hidden;
+}
 
 .feedback-title {
   font-family: var(--font-display);
