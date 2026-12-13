@@ -48,4 +48,5 @@ Three files, flat structure:
 - **No press-out:** Second-nine main + new back presses cannot produce a net loss for the main winner. If they would reverse the main, clamp that group to 0 with a visible "Press-out cap" adjustment. Do not cap carried front presses, overall, or the front main. Tied back main: no cap.
 - **Base bets:** Front $baseBet, Back $baseBet, Overall $baseBet×2; settle flat (win/lose/push, not by margin). Overall is the signed sum of the two mains; no overall presses.
 - **Live score banner:** Current nine only (front on 1–9, back on 10–18). No overall rows. Standings as of the viewed hole, including after the nine has settled. Closing-hole 9/18 keep raw main and press standings visible.
-- **Source of truth:** `docs/Waialae_Master_Specification_v1.0.pdf`. Run `node tests/settlement.test.js` after settlement changes.
+- **Traditional scorecard:** Detail → Scorecard opens a full-screen read-only 18-hole grid (gross, gold dots, gross/net total). No betting chrome. Does not change settlement.
+- **Source of truth:** `docs/Waialae_Master_Specification_v1.0.pdf`. Run `node tests/settlement.test.js` after settlement changes. Run `node tests/scorecard.test.js` after scorecard helper changes.

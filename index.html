@@ -141,6 +141,7 @@
   <div class="tab-view hidden" id="tab-detail">
     <header>
       <h1>Detail</h1>
+      <button type="button" class="header-text-btn" id="openScorecard">Scorecard</button>
     </header>
     <div class="tab-content">
       <div class="pill-toggle match-pills" id="matchPills"></div>
@@ -162,6 +163,15 @@
       <div id="settlementMatches"></div>
       <button class="btn-share" id="shareBtn">Copy Summary</button>
     </div>
+  </div>
+
+  <!-- Traditional Scorecard Sheet -->
+  <div class="scorecard-sheet scorecard-sheet-hidden" id="scorecardSheet" role="dialog" aria-modal="true" aria-labelledby="scorecardSheetTitle" inert aria-hidden="true">
+    <div class="scorecard-sheet-bar">
+      <button type="button" class="scorecard-close" id="scorecardClose">Close</button>
+      <h2 id="scorecardSheetTitle">Scorecard</h2>
+    </div>
+    <div class="scorecard-sheet-body" id="scorecardSheetBody"></div>
   </div>
 
   <!-- Numpad Overlay -->
