@@ -292,6 +292,29 @@ header h1 {
   letter-spacing: 1px;
   text-transform: uppercase;
 }
+.header-text-btn {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid rgba(201,168,76,0.45);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gold);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.header-text-btn:active {
+  transform: translateY(-50%) scale(0.97);
+}
 .subtitle {
   font-family: var(--font-display);
   font-style: italic;
@@ -1394,6 +1417,175 @@ header h1 {
 /* Swipe hint animation */
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 .fade-in { animation: fadeIn 0.3s ease; }
+
+/* Traditional scorecard sheet */
+.scorecard-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  background: var(--cream);
+  height: var(--app-height);
+}
+.scorecard-sheet.scorecard-sheet-hidden { display: none; }
+.scorecard-open .bottom-nav,
+.scorecard-open .feedback-fab { display: none; }
+
+.scorecard-sheet-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 8px 12px;
+  padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  background: var(--green-deep);
+  color: var(--cream);
+}
+.scorecard-close {
+  min-height: 44px;
+  min-width: 64px;
+  padding: 0 12px;
+  border: 1px solid rgba(201,168,76,0.45);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gold);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.scorecard-close:active { transform: scale(0.97); }
+.scorecard-sheet-bar h2 {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--cream);
+}
+.scorecard-sheet-body {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+.trad-card {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-variant-numeric: tabular-nums;
+  background: var(--cream-light);
+}
+.trad-card th,
+.trad-card td {
+  border: 1px solid var(--border);
+  text-align: center;
+  padding: 6px 4px;
+  font-size: 12px;
+  vertical-align: middle;
+}
+.trad-card thead th {
+  background: var(--green-deep);
+  color: var(--cream);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.trad-card .card-name {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  text-align: left;
+  padding-left: 8px;
+  min-width: 76px;
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--cream-light);
+}
+.trad-card .card-hcp {
+  position: sticky;
+  left: 76px;
+  z-index: 3;
+  min-width: 36px;
+  background: var(--cream-light);
+  font-weight: 600;
+}
+.trad-card thead .card-name,
+.trad-card thead .card-hcp {
+  z-index: 4;
+  background: var(--green-deep);
+  color: var(--cream);
+}
+.trad-card tbody .card-name,
+.trad-card tbody .card-hcp {
+  background: var(--cream-light);
+}
+.card-hole-n {
+  display: block;
+  font-weight: 700;
+  font-size: 12px;
+}
+.card-si {
+  display: block;
+  font-size: 9px;
+  font-weight: 400;
+  opacity: 0.7;
+  margin-top: 1px;
+}
+.card-col-hole,
+.card-hole {
+  min-width: 32px;
+  position: relative;
+}
+.card-gross {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14px;
+}
+.card-dots {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: var(--gold);
+  vertical-align: super;
+}
+.card-dots-2 {
+  box-shadow: 6px 0 0 0 var(--gold);
+  margin-right: 6px;
+}
+.card-total {
+  font-weight: 700;
+  white-space: nowrap;
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (orientation: landscape) {
+  .trad-card th,
+  .trad-card td { padding: 8px 5px; font-size: 13px; }
+  .card-gross { font-size: 16px; }
+  .card-col-hole,
+  .card-hole { min-width: 36px; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .header-text-btn:hover,
+  .scorecard-close:hover {
+    background: rgba(201,168,76,0.12);
+  }
+}
 
 /* Print */
 @media print {

@@ -32,7 +32,8 @@ const defaultState = {
     backErase:   { back9: true, hole18: false }
   },
   scores: blankScores(5),
-  savedGroups: []
+  savedGroups: [],
+  scorecardOpen: false
 };
 
 let state = JSON.parse(localStorage.getItem('waialaeWheelTrackerV2') || 'null') || structuredClone(defaultState);
@@ -42,6 +43,7 @@ if (!state.savedGroups) state.savedGroups = [];
 if (state.hcpLocked === undefined) state.hcpLocked = false;
 if (state.maxPresses === undefined) state.maxPresses = 0;
 if (!state.pressRules) state.pressRules = structuredClone(defaultState.pressRules);
+if (state.scorecardOpen === undefined) state.scorecardOpen = false;
 
 function syncViewportHeight() {
   document.documentElement.style.setProperty('--app-height', `${window.innerHeight}px`);
@@ -102,6 +104,7 @@ function save() {
       if (!state.activeTab) state.activeTab = 'setup';
       if (!state.savedGroups) state.savedGroups = [];
       if (!state.pressRules) state.pressRules = structuredClone(defaultState.pressRules);
+      if (state.scorecardOpen === undefined) state.scorecardOpen = false;
       switchTab(state.activeTab);
     }
   }
@@ -126,6 +129,7 @@ function importState(file) {
         state = imported;
         if (!state.activeTab) state.activeTab = 'setup';
         if (!state.savedGroups) state.savedGroups = [];
+        if (state.scorecardOpen === undefined) state.scorecardOpen = false;
         save();
         switchTab(state.activeTab);
       }
@@ -160,15 +164,69 @@ function lookupGolfer(name) {
 
 // ── Game Logic (unchanged) ────────────────────────────────────────
 
+function holeDots(diff, holeHcp) {
+  const d = Math.max(0, +diff || 0);
+  const full = Math.floor(d / 18);
+  const rem = d % 18;
+  return full + (rem >= holeHcp ? 1 : 0);
+}
+
 function dotOnHole(playerIndex, hole) {
   const players = activePlayers();
   const low = Math.min(...players.map(p => +p.hcp || 0));
   const diff = Math.max(0, (+state.players[playerIndex].hcp || 0) - low);
-  const holeHcp = WAIALAE_HCP[hole - 1];
-  // Full laps give a dot on every hole; remainder gives extra dot on hardest holes
-  const full = Math.floor(diff / 18);
-  const rem = diff % 18;
-  return full + (rem >= holeHcp ? 1 : 0);
+  return holeDots(diff, WAIALAE_HCP[hole - 1]);
+}
+
+function playerRoundTotals(scores, playerIndex, dotsByHole) {
+  let gross = 0, netSum = 0, any = false;
+  for (let h = 0; h < 18; h++) {
+    const g = scores[h]?.[playerIndex];
+    if (g === null || g === '' || g === undefined) continue;
+    any = true;
+    const gv = +g;
+    gross += gv;
+    netSum += gv - (dotsByHole[h] || 0);
+  }
+  return any ? { gross, net: netSum } : null;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+function buildScorecardHTML(players, scores, si) {
+  const n = players.length;
+  const hcps = players.map(p => +p.hcp || 0);
+  const low = n ? Math.min(...hcps) : 0;
+  const diffs = hcps.map(h => Math.max(0, h - low));
+
+  let holeHeads = '';
+  for (let h = 1; h <= 18; h++) {
+    holeHeads += `<th class="card-col-hole"><span class="card-hole-n">${h}</span><span class="card-si">${si[h - 1]}</span></th>`;
+  }
+
+  let rows = '';
+  for (let i = 0; i < n; i++) {
+    const dotsByHole = si.map(idx => holeDots(diffs[i], idx));
+    const tot = playerRoundTotals(scores, i, dotsByHole);
+    let cells = '';
+    for (let h = 0; h < 18; h++) {
+      const g = scores[h]?.[i];
+      const has = !(g === null || g === '' || g === undefined);
+      const d = dotsByHole[h];
+      const dotCls = d === 0 ? '' : d >= 2 ? ' card-dots-2' : ' card-dots-1';
+      const dotsHtml = d > 0 ? `<span class="card-dots${dotCls}" aria-label="${d} stroke${d === 1 ? '' : 's'}"></span>` : '';
+      const grossHtml = has ? `<span class="card-gross">${+g}</span>` : '';
+      cells += `<td class="card-hole">${grossHtml}${dotsHtml}</td>`;
+    }
+    const total = tot ? `${tot.gross}/${tot.net}` : '—';
+    rows += `<tr><th class="card-name">${escapeHtml(players[i].name)}</th><th class="card-hcp">${hcps[i]}</th>${cells}<td class="card-total">${total}</td></tr>`;
+  }
+
+  return `<table class="trad-card"><thead><tr><th class="card-name">Player</th><th class="card-hcp">HCP</th>${holeHeads}<th class="card-total">Total</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function net(playerIndex, hidx) {
@@ -390,6 +448,7 @@ function buildLines(game, matchIndex) {
 
 function switchTab(tab) {
   if (typeof closeNumpad === 'function') closeNumpad();
+  if (typeof closeScorecard === 'function') closeScorecard();
   state.activeTab = tab;
   save();
   document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
@@ -617,6 +676,7 @@ document.getElementById('resetRound').addEventListener('click', () => {
     state = structuredClone(defaultState);
     state.savedGroups = saved;
     state.archivedRounds = archived;
+    hideScorecardUI();
     save(); switchTab('setup');
   }
 });
@@ -1033,6 +1093,47 @@ function renderDetail() {
   renderMatchPills();
   renderGamePills();
   renderDetailLines();
+  if (state.scorecardOpen) renderTraditionalScorecard();
+}
+
+function renderTraditionalScorecard() {
+  const el = document.getElementById('scorecardSheetBody');
+  if (!el) return;
+  el.innerHTML = buildScorecardHTML(activePlayers(), state.scores, WAIALAE_HCP);
+}
+
+function showScorecardUI() {
+  const sheet = document.getElementById('scorecardSheet');
+  sheet.classList.remove('scorecard-sheet-hidden');
+  sheet.removeAttribute('inert');
+  sheet.setAttribute('aria-hidden', 'false');
+  document.body.classList.add('scorecard-open');
+}
+
+function hideScorecardUI() {
+  const sheet = document.getElementById('scorecardSheet');
+  if (!sheet) return;
+  sheet.classList.add('scorecard-sheet-hidden');
+  sheet.setAttribute('inert', '');
+  sheet.setAttribute('aria-hidden', 'true');
+  document.body.classList.remove('scorecard-open');
+}
+
+function openScorecard() {
+  if (typeof closeNumpad === 'function') closeNumpad();
+  state.scorecardOpen = true;
+  save();
+  showScorecardUI();
+  renderTraditionalScorecard();
+  document.getElementById('scorecardClose')?.focus();
+}
+
+function closeScorecard() {
+  if (state.scorecardOpen) {
+    state.scorecardOpen = false;
+    save();
+  }
+  hideScorecardUI();
 }
 
 function renderMatchPills() {
@@ -1478,6 +1579,7 @@ async function pollViewer() {
       else if (tab === 'detail') renderDetail();
       else if (tab === 'settlement') renderSettlement();
       else if (tab === 'scorecard') renderScorecard();
+      if (state.scorecardOpen) renderTraditionalScorecard();
     } else if (res.status === 404) {
       viewerFailCount = 99;
       document.getElementById('viewerBanner').classList.add('offline');
@@ -1520,6 +1622,7 @@ const _renderMatches = renderMatches;
 const _renderDetail = renderDetail;
 const _renderSettlement = renderSettlement;
 const _renderScorecard = renderScorecard;
+const _renderTraditionalScorecard = renderTraditionalScorecard;
 
 renderMatches = function() {
   if (viewerState) { const s = state; state = viewerState; _renderMatches(); state = s; }
@@ -1541,6 +1644,10 @@ renderScorecard = function() {
       row.style.cursor = 'default';
     });
   } else _renderScorecard();
+};
+renderTraditionalScorecard = function() {
+  if (viewerState) { const s = state; state = viewerState; _renderTraditionalScorecard(); state = s; }
+  else _renderTraditionalScorecard();
 };
 
 // ── Round Archive ────────────────────────────────────────────────
@@ -1695,9 +1802,20 @@ document.getElementById('feedbackSubmit').addEventListener('click', async () => 
   }
 });
 
+document.getElementById('openScorecard').addEventListener('click', openScorecard);
+document.getElementById('scorecardClose').addEventListener('click', closeScorecard);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.scorecardOpen) {
+    e.preventDefault();
+    closeScorecard();
+  }
+});
+
 // ── Init ──────────────────────────────────────────────────────────
 
+const reopenScorecard = !!state.scorecardOpen;
 switchTab(state.activeTab);
+if (reopenScorecard) openScorecard();
 
 // Check URL for ?r=CODE to auto-join a round
 (function() {
