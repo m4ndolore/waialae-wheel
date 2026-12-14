@@ -1516,15 +1516,17 @@ header h1 {
 /* Traditional scorecard sheet */
 .scorecard-sheet {
   position: fixed;
-  inset: 0;
-  z-index: 120;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--nav-height) + var(--safe-bottom));
+  z-index: 40;
   display: flex;
   flex-direction: column;
   background: var(--cream);
-  height: var(--app-height);
+  height: auto;
 }
 .scorecard-sheet.scorecard-sheet-hidden { display: none; }
-.scorecard-open .bottom-nav,
 .scorecard-open .feedback-fab { display: none; }
 
 .scorecard-sheet-bar {
@@ -1568,7 +1570,6 @@ header h1 {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   padding: 8px;
-  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
 }
 
 .trad-card {
@@ -1665,6 +1666,72 @@ header h1 {
   white-space: nowrap;
   min-width: 52px;
   font-variant-numeric: tabular-nums;
+}
+
+.trad-card-portrait { display: none; }
+@media (orientation: portrait) {
+  .trad-card-landscape { display: none; }
+  .trad-card-portrait { display: block; }
+}
+@media print {
+  .trad-card-landscape { display: block; }
+  .trad-card-portrait { display: none; }
+}
+
+.trad-card-p .card-player {
+  min-width: 56px;
+  max-width: 88px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.trad-card-p .card-player .card-hcp {
+  display: block;
+  position: static;
+  left: auto;
+  min-width: 0;
+  max-width: none;
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.8;
+  background: transparent;
+  color: inherit;
+}
+.trad-card-p .card-corner,
+.trad-card-p tbody .card-hole-n {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  min-width: 36px;
+  background: var(--cream-light);
+}
+.trad-card-p .card-si-head,
+.trad-card-p .card-si-cell {
+  position: sticky;
+  left: 36px;
+  z-index: 3;
+  min-width: 28px;
+  background: var(--cream-light);
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.75;
+}
+.trad-card-p thead .card-corner,
+.trad-card-p thead .card-si-head,
+.trad-card-p thead .card-player {
+  z-index: 4;
+  background: var(--green-deep);
+  color: var(--cream);
+}
+.trad-card-p .card-total-row th,
+.trad-card-p .card-total-row td {
+  position: sticky;
+  bottom: 0;
+  background: var(--cream-light);
+  z-index: 2;
+}
+.trad-card-p .card-total-row .card-corner {
+  z-index: 4;
 }
 
 @media (orientation: landscape) {

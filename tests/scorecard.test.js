@@ -34,6 +34,7 @@ function eq(name, got, want) {
 eval(extractFn('holeDots'));
 eval(extractFn('playerRoundTotals'));
 eval(extractFn('escapeHtml'));
+eval(extractFn('scorecardHoleCell'));
 eval(extractFn('buildScorecardHTML'));
 
 const si = [13,11,5,17,1,9,3,7,15,14,10,6,12,8,2,18,4,16];
@@ -67,6 +68,9 @@ eq('player names', html.includes('Magoo') && html.includes('Rich'), true);
 eq('hcp cells', html.includes('card-hcp">7<') && html.includes('card-hcp">10<'), true);
 eq('gross 4 on hole 1', html.includes('card-gross">4<'), true);
 eq('empty total is em dash', html.includes('—'), true);
+eq('landscape layout present', html.includes('trad-card-landscape'), true);
+eq('portrait layout present', html.includes('trad-card-portrait'), true);
+eq('portrait players as columns', html.includes('card-player'), true);
 
 if (failed) {
   console.error('\n' + failed + ' failed');
