@@ -2088,7 +2088,9 @@ function bindQuickCalc() {
   });
 }
 
-document.getElementById('openScorecard').addEventListener('click', openScorecard);
+document.querySelectorAll('.open-scorecard').forEach(btn => {
+  btn.addEventListener('click', openScorecard);
+});
 document.getElementById('scorecardClose').addEventListener('click', closeScorecard);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.scorecardOpen) {
