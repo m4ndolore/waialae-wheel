@@ -433,7 +433,7 @@ function parseStandingList(s) {
   const parts = raw.split(/[,/;]+/).map(x => x.trim()).filter(Boolean);
   const vals = parts.map(parseStandingToken);
   if (!vals.length || vals.some(v => v === null)) {
-    return { error: 'Use 2UP, AS, or 2DN. First is the main, rest are presses.' };
+    return { error: 'Use 2UP, AS, or 2DN.' };
   }
   return { main: vals[0], presses: vals.slice(1) };
 }
