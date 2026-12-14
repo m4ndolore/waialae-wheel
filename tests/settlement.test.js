@@ -38,7 +38,8 @@ function pressOutCap(secondMain, secondPayout, backPressPayouts) {
   return 0;
 }
 
-function settleGame({ firstMain, h9, secondMain, h18, frontPresses, backPresses, stake }) {
+function settleGame(input) {
+  const { firstMain, h9, secondMain, h18, frontPresses, backPresses, stake } = input;
   const first = Math.sign(firstMain) * stake;
   const second = Math.sign(secondMain) * stake;
   const overall = Math.sign(firstMain + secondMain) * 2 * stake;
@@ -168,6 +169,36 @@ function strip(s) {
 }
 eq('app.js qualifyPress in sync', strip(extractFn('qualifyPress')), strip(qualifyPress.toString()));
 eq('app.js pressOutCap in sync', strip(extractFn('pressOutCap')), strip(pressOutCap.toString()));
+eq('app.js settleGame in sync', strip(extractFn('settleGame')), strip(settleGame.toString()));
+
+eval(extractFn('parseStandingToken'));
+eval(extractFn('parseStandingList'));
+eval(extractFn('parseClose'));
+
+eq('parse 2UP', parseStandingToken('2UP'), 2);
+eq('parse 2dn spaced', parseStandingToken('2 dn'), -2);
+eq('parse AS', parseStandingToken('AS'), 0);
+eq('parse +2', parseStandingToken('+2'), 2);
+eq('parse junk', parseStandingToken('up2'), null);
+eq('parse list spec example front', parseStandingList('2UP, AS, 2DN'), { main: 2, presses: [0, -2] });
+eq('parse list spec example back', parseStandingList('AS, 2UP, AS'), { main: 0, presses: [2, 0] });
+eq('parse list main only', parseStandingList('1UP'), { main: 1, presses: [] });
+eq('parse list empty', parseStandingList('').error ? true : false, true);
+eq('parse list malformed', parseStandingList('2UP, no').error ? true : false, true);
+eq('parse close W', parseClose('W'), 1);
+eq('parse close T', parseClose('T'), 0);
+eq('parse close L', parseClose('lose'), -1);
+
+{
+  const front = parseStandingList('2UP, AS, 2DN');
+  const back = parseStandingList('AS, 2UP, AS');
+  const r = settleGame({
+    firstMain: front.main, h9: parseClose('L'),
+    secondMain: back.main, h18: parseClose('W'),
+    frontPresses: front.presses, backPresses: back.presses, stake
+  });
+  eq('calculator spec example total', r.total, 30);
+}
 
 if (failed) {
   console.error('\n' + failed + ' failed');

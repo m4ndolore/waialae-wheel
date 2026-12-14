@@ -379,6 +379,73 @@ function pressOutCap(secondMain, secondPayout, backPressPayouts) {
   return 0;
 }
 
+function settleFrontPress(pressStanding, firstMain, h9, secondMain, h18, stake) {
+  if (pressStanding === 0) return { amount: 0, state: 'pushed at 9', carried: false, value: stake };
+  const w = Math.sign(pressStanding);
+  const v = qualifyPress(w * firstMain, w * h9, stake);
+  if (v === 0) return { amount: 0, state: 'erased at 9', carried: false, value: stake };
+  if (secondMain === undefined || secondMain === null) {
+    return { amount: null, state: 'carried', carried: true, value: v, w };
+  }
+  if (w * secondMain < 0) return { amount: 0, state: 'erased (lost back)', carried: true, value: v, w };
+  if (h18 === null || h18 === undefined) {
+    return { amount: null, state: 'carried', carried: true, value: v, w };
+  }
+  if (w * h18 > 0) return { amount: w * (2 * v), state: 'doubled at 18', carried: true, value: 2 * v, w };
+  return { amount: w * v, state: 'paid at 18', carried: true, value: v, w };
+}
+
+function settleBackPress(pressStanding, secondMain, h18, stake) {
+  if (pressStanding === 0) return { amount: 0, state: 'pushed at 18' };
+  const w = Math.sign(pressStanding);
+  const v = qualifyPress(w * secondMain, w * h18, stake);
+  if (v === 0) return { amount: 0, state: 'erased at 18', w };
+  return { amount: w * v, state: v === 2 * stake ? 'doubled at 18' : 'paid at 18', w, value: v };
+}
+
+function settleGame(input) {
+  const { firstMain, h9, secondMain, h18, frontPresses, backPresses, stake } = input;
+  const first = Math.sign(firstMain) * stake;
+  const second = Math.sign(secondMain) * stake;
+  const overall = Math.sign(firstMain + secondMain) * 2 * stake;
+  const carried = frontPresses.map(p => settleFrontPress(p, firstMain, h9, secondMain, h18, stake).amount);
+  const neu = backPresses.map(p => settleBackPress(p, secondMain, h18, stake).amount);
+  const newSum = neu.reduce((a, b) => a + b, 0);
+  const cap = pressOutCap(secondMain, second, newSum);
+  const total = first + carried.reduce((a, b) => a + b, 0) + second + newSum + cap + overall;
+  return { first, second, overall, carried, neu, cap, total };
+}
+
+function parseStandingToken(tok) {
+  const t = String(tok || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!t) return null;
+  if (t === 'AS' || t === 'EVEN' || t === '0' || t === 'E') return 0;
+  let m = t.match(/^(\d+)(UP|DN)$/);
+  if (m) return m[2] === 'UP' ? +m[1] : -m[1];
+  m = t.match(/^([+-]\d+)$/);
+  if (m) return +m[1];
+  return null;
+}
+
+function parseStandingList(s) {
+  const raw = String(s || '').trim();
+  if (!raw) return { error: 'Enter a main standing (2UP, AS, 2DN).' };
+  const parts = raw.split(/[,/;]+/).map(x => x.trim()).filter(Boolean);
+  const vals = parts.map(parseStandingToken);
+  if (!vals.length || vals.some(v => v === null)) {
+    return { error: 'Use 2UP, AS, or 2DN. First is the main, rest are presses.' };
+  }
+  return { main: vals[0], presses: vals.slice(1) };
+}
+
+function parseClose(s) {
+  const t = String(s || '').trim().toUpperCase();
+  if (t === 'W' || t === 'WIN') return 1;
+  if (t === 'T' || t === 'TIE' || t === 'AS' || t === 'P' || t === 'PUSH') return 0;
+  if (t === 'L' || t === 'LOSS' || t === 'LOSE') return -1;
+  return null;
+}
+
 function buildLines(game, matchIndex) {
   const stake = state.baseBet;
   const front = runSegment(game, matchIndex, 'Front', 1, 9, stake, true);
@@ -1892,6 +1959,114 @@ document.getElementById('feedbackSubmit').addEventListener('click', async () => 
   }
 });
 
+const calc = { front: '', back: '', h9: null, h18: null, stake: 10 };
+
+function moneySigned(n) {
+  if (n === 0 || n === null || n === undefined) return '$0';
+  return (n > 0 ? '+' : '') + '$' + n;
+}
+
+function renderQuickCalc() {
+  document.getElementById('calcFront').value = calc.front;
+  document.getElementById('calcBack').value = calc.back;
+  document.getElementById('calcStakeValue').textContent = `$${calc.stake}`;
+  document.querySelectorAll('#calcH9 .pill').forEach(p => {
+    p.classList.toggle('active', calc.h9 !== null && +p.dataset.value === calc.h9);
+  });
+  document.querySelectorAll('#calcH18 .pill').forEach(p => {
+    p.classList.toggle('active', calc.h18 !== null && +p.dataset.value === calc.h18);
+  });
+  runQuickCalc();
+}
+
+function runQuickCalc() {
+  const errEl = document.getElementById('calcError');
+  const outEl = document.getElementById('calcResult');
+  const hasAny = calc.front.trim() || calc.back.trim() || calc.h9 !== null || calc.h18 !== null;
+  if (!hasAny) {
+    errEl.hidden = true;
+    errEl.textContent = '';
+    outEl.innerHTML = '';
+    return;
+  }
+  const front = parseStandingList(calc.front);
+  const back = parseStandingList(calc.back);
+  if (front.error) {
+    errEl.hidden = false;
+    errEl.textContent = 'Front 9: ' + front.error;
+    outEl.innerHTML = '';
+    return;
+  }
+  if (calc.h9 === null) {
+    errEl.hidden = false;
+    errEl.textContent = 'Pick hole 9: W, T, or L.';
+    outEl.innerHTML = '';
+    return;
+  }
+  if (back.error) {
+    errEl.hidden = false;
+    errEl.textContent = 'Back 9: ' + back.error;
+    outEl.innerHTML = '';
+    return;
+  }
+  if (calc.h18 === null) {
+    errEl.hidden = false;
+    errEl.textContent = 'Pick hole 18: W, T, or L.';
+    outEl.innerHTML = '';
+    return;
+  }
+  errEl.hidden = true;
+  errEl.textContent = '';
+  const r = settleGame({
+    firstMain: front.main,
+    h9: calc.h9,
+    secondMain: back.main,
+    h18: calc.h18,
+    frontPresses: front.presses,
+    backPresses: back.presses,
+    stake: calc.stake
+  });
+  const rows = [['Front', r.first]];
+  r.carried.forEach((a, i) => rows.push([`Front Press ${i + 1}`, a]));
+  rows.push(['Back', r.second]);
+  r.neu.forEach((a, i) => rows.push([`Back Press ${i + 1}`, a]));
+  if (r.cap) rows.push(['Press-out cap', r.cap]);
+  rows.push(['Overall', r.overall]);
+  outEl.innerHTML = rows.map(([name, amt]) => {
+    const cls = amt > 0 ? 'positive' : amt < 0 ? 'negative' : 'zero';
+    return `<div class="calc-row"><span>${name}</span><span class="${cls}">${moneySigned(amt)}</span></div>`;
+  }).join('') + `<div class="calc-row calc-total"><span>Total</span><span class="${r.total > 0 ? 'positive' : r.total < 0 ? 'negative' : 'zero'}">${moneySigned(r.total)}</span></div>`;
+}
+
+function bindQuickCalc() {
+  const front = document.getElementById('calcFront');
+  const back = document.getElementById('calcBack');
+  front.addEventListener('input', () => { calc.front = front.value; runQuickCalc(); });
+  back.addEventListener('input', () => { calc.back = back.value; runQuickCalc(); });
+  document.querySelectorAll('#calcH9 .pill').forEach(p => {
+    p.addEventListener('click', () => { calc.h9 = +p.dataset.value; renderQuickCalc(); });
+  });
+  document.querySelectorAll('#calcH18 .pill').forEach(p => {
+    p.addEventListener('click', () => { calc.h18 = +p.dataset.value; renderQuickCalc(); });
+  });
+  document.getElementById('calcStakeMinus').addEventListener('click', () => {
+    calc.stake = Math.max(1, calc.stake - 5);
+    renderQuickCalc();
+  });
+  document.getElementById('calcStakePlus').addEventListener('click', () => {
+    calc.stake += 5;
+    renderQuickCalc();
+  });
+  document.getElementById('calcReset').addEventListener('click', () => {
+    calc.front = '';
+    calc.back = '';
+    calc.h9 = null;
+    calc.h18 = null;
+    calc.stake = 10;
+    renderQuickCalc();
+  });
+}
+
 document.getElementById('openScorecard').addEventListener('click', openScorecard);
 document.getElementById('scorecardClose').addEventListener('click', closeScorecard);
 document.addEventListener('keydown', (e) => {
@@ -1903,6 +2078,7 @@ document.addEventListener('keydown', (e) => {
 
 // ── Init ──────────────────────────────────────────────────────────
 
+bindQuickCalc();
 const reopenScorecard = !!state.scorecardOpen;
 switchTab(state.activeTab);
 if (reopenScorecard) openScorecard();

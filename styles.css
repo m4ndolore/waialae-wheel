@@ -874,6 +874,68 @@ header h1 {
   font-size: 14px;
 }
 
+.calc-card {
+  margin-bottom: 14px;
+}
+.calc-hint {
+  font-size: 13px;
+  color: var(--walnut-light);
+  margin: 0 0 12px;
+  line-height: 1.4;
+}
+.calc-field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 12px 0 6px;
+}
+.calc-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--walnut);
+  background: var(--cream);
+}
+.calc-input:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+.calc-error {
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--burgundy);
+}
+.calc-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.calc-row .positive { color: var(--green-muted); }
+.calc-row .negative { color: var(--burgundy); }
+.calc-row .zero { color: var(--walnut-light); }
+.calc-total {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 18px;
+}
+.calc-reset {
+  width: 100%;
+  margin-top: 12px;
+}
+
 /* At-Risk Banner */
 .at-risk-banner {
   background: #f5e6c8;

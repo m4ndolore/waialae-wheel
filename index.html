@@ -160,6 +160,35 @@
       <h1>Settlement</h1>
     </header>
     <div class="tab-content">
+      <div class="card calc-card" id="quickCalc">
+        <div class="card-label">Quick calculator</div>
+        <p class="calc-hint">One side. Independent of this round. First standing is the main; the rest are presses.</p>
+        <label class="calc-field-label" for="calcFront">Front 9</label>
+        <input class="calc-input" id="calcFront" type="text" placeholder="2UP, AS, 2DN" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false">
+        <div class="calc-field-label" id="calcH9Label">Hole 9</div>
+        <div class="pill-toggle" id="calcH9" role="group" aria-labelledby="calcH9Label">
+          <button type="button" class="pill" data-value="1">W</button>
+          <button type="button" class="pill" data-value="0">T</button>
+          <button type="button" class="pill" data-value="-1">L</button>
+        </div>
+        <label class="calc-field-label" for="calcBack">Back 9</label>
+        <input class="calc-input" id="calcBack" type="text" placeholder="AS, 2UP, AS" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false">
+        <div class="calc-field-label" id="calcH18Label">Hole 18</div>
+        <div class="pill-toggle" id="calcH18" role="group" aria-labelledby="calcH18Label">
+          <button type="button" class="pill" data-value="1">W</button>
+          <button type="button" class="pill" data-value="0">T</button>
+          <button type="button" class="pill" data-value="-1">L</button>
+        </div>
+        <div class="calc-field-label">Stake</div>
+        <div class="bet-stepper">
+          <button type="button" class="stepper-btn" id="calcStakeMinus">-</button>
+          <span class="stepper-value" id="calcStakeValue">$10</span>
+          <button type="button" class="stepper-btn" id="calcStakePlus">+</button>
+        </div>
+        <div class="calc-error" id="calcError" hidden></div>
+        <div id="calcResult"></div>
+        <button type="button" class="btn-backup calc-reset" id="calcReset">Reset</button>
+      </div>
       <div class="grand-total-card" id="settlementGrandTotal"></div>
       <div id="settlementMatches"></div>
       <button class="btn-share" id="shareBtn">Copy Summary</button>
