@@ -29,7 +29,7 @@ Three files, flat structure:
 **Game logic flow:**
 1. `dotOnHole(playerIndex, hole)` — handicap stroke allocation using Waialae's hole difficulty index
 2. `net(playerIndex, holeIndex)` — gross score minus dots
-3. `getMatchups()` — generates team pairings (straight 2v2 for 4-player, 3 wheel matches for 5-player)
+3. `getMatchups()` — generates team pairings (2v2 for 4-player, 3 wheel matches for 5-player, A vs B / A vs C / B vs C for 6-player)
 4. `resultForHole(hidx, game, matchIndex)` — determines hole winner (+1/-1/0) for low net or aggregate
 5. `runSegment(game, matchIndex, name, start, end, value)` — tracks a betting line across holes, auto-pressing at 2-down
 6. `buildLines(game, matchIndex)` — assembles front/back/overall lines with press rules for holes 9 and 18
@@ -39,6 +39,7 @@ Three files, flat structure:
 - **Wheel format:** One or two "wheel" players rotate as partners against all other pair combinations
 - **4-player:** Straight 2v2 (players 1+2 vs players 3+4), no wheel
 - **5-player:** 2 wheel players create 3 matches against the 3 combinations of the other 3 players
+- **6-player:** Three fixed teams of two (A=1+2, B=3+4, C=5+6). Three simultaneous matches: A vs B, A vs C, B vs C. Each pairing has independent low net and aggregate. Player ledger is the signed sum of the two matches that player is in.
 - **Dots:** Lowest handicap gets zero; others receive strokes on holes where their handicap difference ≥ hole's difficulty index
 - **Auto-press:** Each line (main or press) can spawn at most one child press, triggered when either team goes 2 down. Once a line has spawned its press, it never spawns another regardless of subsequent status changes. Only FRONT_9 and BACK_9 lines create presses. No OVERALL presses.
 - **Press perspective:** Each press determines its `pressWinningTeam` from its own running status. Qualification and carry evaluate from that team's perspective.
@@ -49,4 +50,4 @@ Three files, flat structure:
 - **Base bets:** Front $baseBet, Back $baseBet, Overall $baseBet×2; settle flat (win/lose/push, not by margin). Overall is the signed sum of the two mains; no overall presses.
 - **Live score banner:** Current nine only (front on 1–9, back on 10–18). No overall rows. Standings as of the viewed hole, including after the nine has settled. Closing-hole 9/18 keep raw main and press standings visible.
 - **Traditional scorecard:** Detail → Scorecard opens a full-screen read-only 18-hole grid (gross, gold dots, gross/net total). No betting chrome. Does not change settlement.
-- **Source of truth:** `docs/Waialae_Master_Specification_v1.0.pdf`. Run `node tests/settlement.test.js` after settlement changes. Run `node tests/scorecard.test.js` after scorecard helper changes.
+- **Source of truth:** `docs/Waialae_Master_Specification_v1.0.pdf`. Run `node tests/settlement.test.js` after settlement changes. Run `node tests/scorecard.test.js` after scorecard helper changes. Run `node tests/matchups.test.js` after pairing changes.
