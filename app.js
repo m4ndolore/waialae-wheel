@@ -15,7 +15,8 @@ const defaultState = {
     {name:'Ali', hcp:11},
     {name:'Gary', hcp:14},
     {name:'Sang', hcp:26},
-    {name:'Player 5', hcp:18}
+    {name:'Player 5', hcp:18},
+    {name:'Player 6', hcp:18}
   ],
   wheelA: 0,
   wheelB: 1,
@@ -31,7 +32,7 @@ const defaultState = {
     frontErase:  { front9: true, hole9: true, back9: true, hole18: false },
     backErase:   { back9: true, hole18: false }
   },
-  scores: blankScores(5),
+  scores: blankScores(6),
   savedGroups: [],
   scorecardOpen: false
 };
@@ -44,6 +45,22 @@ if (state.hcpLocked === undefined) state.hcpLocked = false;
 if (state.maxPresses === undefined) state.maxPresses = 0;
 if (!state.pressRules) state.pressRules = structuredClone(defaultState.pressRules);
 if (state.scorecardOpen === undefined) state.scorecardOpen = false;
+
+function ensureRoster() {
+  while (state.players.length < 6) {
+    state.players.push({ name: `Player ${state.players.length + 1}`, hcp: 18 });
+  }
+  const width = Math.max(6, state.players.length);
+  if (!Array.isArray(state.scores) || state.scores.length !== 18) {
+    state.scores = blankScores(width);
+    return;
+  }
+  state.scores.forEach(row => {
+    if (!Array.isArray(row)) return;
+    while (row.length < width) row.push(null);
+  });
+}
+ensureRoster();
 
 function syncViewportHeight() {
   document.documentElement.style.setProperty('--app-height', `${window.innerHeight}px`);
@@ -105,6 +122,7 @@ function save() {
       if (!state.savedGroups) state.savedGroups = [];
       if (!state.pressRules) state.pressRules = structuredClone(defaultState.pressRules);
       if (state.scorecardOpen === undefined) state.scorecardOpen = false;
+      ensureRoster();
       switchTab(state.activeTab);
     }
   }
@@ -130,6 +148,7 @@ function importState(file) {
         if (!state.activeTab) state.activeTab = 'setup';
         if (!state.savedGroups) state.savedGroups = [];
         if (state.scorecardOpen === undefined) state.scorecardOpen = false;
+        ensureRoster();
         save();
         switchTab(state.activeTab);
       }
@@ -235,23 +254,57 @@ function net(playerIndex, hidx) {
   return +g - dotOnHole(playerIndex, hidx + 1);
 }
 
-function getMatchups() {
-  const n = +state.gameType;
+function matchupsFor(n, names, wheelA, wheelB) {
+  const name = i => names[i] || `Player ${i + 1}`;
   if (n === 4) {
-    // 4-player: straight 2v2, first two vs last two
     return [{
-      label: `${pname(0)} + ${pname(1)} vs ${pname(2)} + ${pname(3)}`,
+      pairing: 'A vs B',
+      label: `${name(0)} + ${name(1)} vs ${name(2)} + ${name(3)}`,
       teamA: [0, 1], teamB: [2, 3]
     }];
   }
-  // 5-player: wheel format with 2 wheel players
-  const wa = +state.wheelA, wb = +state.wheelB;
-  const others = [0,1,2,3,4].filter(i => i !== wa && i !== wb);
-  const pairs = [[others[0],others[1]], [others[0],others[2]], [others[1],others[2]]];
+  if (n === 6) {
+    return [
+      { pairing: 'A vs B', teamA: [0, 1], teamB: [2, 3] },
+      { pairing: 'A vs C', teamA: [0, 1], teamB: [4, 5] },
+      { pairing: 'B vs C', teamA: [2, 3], teamB: [4, 5] }
+    ].map(m => ({
+      ...m,
+      label: `${name(m.teamA[0])} + ${name(m.teamA[1])} vs ${name(m.teamB[0])} + ${name(m.teamB[1])}`
+    }));
+  }
+  const wa = +wheelA, wb = +wheelB;
+  const others = [0, 1, 2, 3, 4].filter(i => i !== wa && i !== wb);
+  const pairs = [[others[0], others[1]], [others[0], others[2]], [others[1], others[2]]];
   return pairs.map(pair => ({
-    label: `${pname(wa)} + ${pname(wb)} vs ${pname(pair[0])} + ${pname(pair[1])}`,
+    pairing: 'Wheel',
+    label: `${name(wa)} + ${name(wb)} vs ${name(pair[0])} + ${name(pair[1])}`,
     teamA: [wa, wb], teamB: pair
   }));
+}
+
+function getMatchups() {
+  return matchupsFor(+state.gameType, state.players.map(p => p.name), state.wheelA, state.wheelB);
+}
+
+function playerSignedAmounts(matchTotals, matchups) {
+  const idx = matchups.flatMap(m => [...m.teamA, ...m.teamB]);
+  const n = idx.length ? Math.max(...idx) + 1 : 0;
+  const out = Array(n).fill(0);
+  matchups.forEach((m, i) => {
+    const t = +matchTotals[i] || 0;
+    m.teamA.forEach(p => { out[p] += t; });
+    m.teamB.forEach(p => { out[p] -= t; });
+  });
+  return out;
+}
+
+function matchSettledTotal(matchIndex) {
+  let t = 0;
+  ['lowNet', 'aggregate'].forEach(game => {
+    t += buildLines(game, matchIndex).filter(l => l.final).reduce((s, l) => s + (l.final.amount || 0), 0);
+  });
+  return t;
 }
 
 function resultForHole(hidx, game, matchIndex) {
@@ -533,6 +586,8 @@ function renderGameTypePills() {
       state.gameType = +p.dataset.value;
       if (state.gameType === 4) { state.activeMatch = 0; }
       if (state.gameType === 5 && state.wheelB === state.wheelA) { state.wheelB = (state.wheelA + 1) % 5; }
+      if (state.activeMatch >= getMatchups().length) state.activeMatch = 0;
+      ensureRoster();
       save(); renderSetup();
     };
   });
@@ -551,8 +606,9 @@ function renderPlayerCards() {
   const n = +state.gameType;
   let html = '';
   for (let i = 0; i < n; i++) {
-    if (n === 4 && i === 0) html += `<div class="team-divider">Team A</div>`;
-    if (n === 4 && i === 2) html += `<div class="team-divider">Team B</div>`;
+    if ((n === 4 || n === 6) && i === 0) html += `<div class="team-divider">Team A</div>`;
+    if ((n === 4 || n === 6) && i === 2) html += `<div class="team-divider">Team B</div>`;
+    if (n === 6 && i === 4) html += `<div class="team-divider">Team C</div>`;
     const isWheel = (n === 5) && (i === +state.wheelA || i === +state.wheelB);
     html += `
       <div class="player-card">
@@ -994,13 +1050,31 @@ function renderGrandTotal() {
   });
 
   const lastScoredHole = findLastScoredHole();
+  const through = `Through ${lastScoredHole} hole${lastScoredHole !== 1 ? 's' : ''}`;
+  if (+state.gameType === 6) {
+    renderPlayerLedger(container, through);
+    return;
+  }
   const sideLabel = +state.gameType === 4
     ? `${pname(0)} + ${pname(1)}`
     : 'Wheel side';
   const cls = grand > 0 ? 'positive' : grand < 0 ? 'negative' : 'zero';
   container.innerHTML = `
     <div class="grand-amount ${cls}">${grand >= 0 ? '+' : ''}$${grand}</div>
-    <div class="grand-subtitle">${sideLabel} &middot; Through ${lastScoredHole} hole${lastScoredHole !== 1 ? 's' : ''}</div>`;
+    <div class="grand-subtitle">${sideLabel} &middot; ${through}</div>`;
+}
+
+function renderPlayerLedger(container, subtitle) {
+  const matches = getMatchups();
+  const totals = matches.map((_, mi) => matchSettledTotal(mi));
+  const amounts = playerSignedAmounts(totals, matches);
+  const rows = activePlayers().map((p, i) => {
+    const a = amounts[i] || 0;
+    const cls = a > 0 ? 'positive' : a < 0 ? 'negative' : 'zero';
+    const sign = a >= 0 ? '+' : '';
+    return `<div class="ledger-row"><span class="ledger-name">${escapeHtml(p.name)}</span><span class="ledger-amt ${cls}">${sign}$${a}</span></div>`;
+  }).join('');
+  container.innerHTML = `<div class="ledger">${rows}</div><div class="grand-subtitle">${subtitle}</div>`;
 }
 
 function findLastScoredHole() {
@@ -1048,7 +1122,7 @@ function renderMatchCards() {
     html += `
       <div class="match-card" data-match="${mi}">
         <div class="match-card-header">
-          <span class="match-card-title">Match ${mi+1}</span>
+          <span class="match-card-title">${+state.gameType === 6 ? m.pairing : `Match ${mi + 1}`}</span>
           <span class="match-card-amount ${amtCls}">${matchTotal >= 0 ? '+' : ''}$${matchTotal}</span>
         </div>
         <div class="match-card-teams">${m.label}</div>
@@ -1141,7 +1215,8 @@ function renderMatchPills() {
   const matches = getMatchups();
   let html = '';
   matches.forEach((m, i) => {
-    html += `<button class="pill ${i === +state.activeMatch ? 'active' : ''}" data-value="${i}">Match ${i+1}</button>`;
+    const pill = +state.gameType === 6 ? m.pairing : `Match ${i + 1}`;
+    html += `<button class="pill ${i === +state.activeMatch ? 'active' : ''}" data-value="${i}">${pill}</button>`;
   });
   container.innerHTML = html;
   container.querySelectorAll('.pill').forEach(p => {
@@ -1320,15 +1395,18 @@ function renderSettlement() {
     matchData.push({ match: m, index: mi, total: matchTotal, games });
   });
 
-  // Grand total
+  const gtContainer = document.getElementById('settlementGrandTotal');
   const sideLabel = +state.gameType === 4
     ? `${pname(0)} + ${pname(1)}`
-    : 'Wheel side';
-  const gtContainer = document.getElementById('settlementGrandTotal');
-  const cls = grand > 0 ? 'positive' : grand < 0 ? 'negative' : 'zero';
-  gtContainer.innerHTML = `
+    : +state.gameType === 6 ? 'Players' : 'Wheel side';
+  if (+state.gameType === 6) {
+    renderPlayerLedger(gtContainer, 'By player');
+  } else {
+    const cls = grand > 0 ? 'positive' : grand < 0 ? 'negative' : 'zero';
+    gtContainer.innerHTML = `
     <div class="grand-amount ${cls}">${grand >= 0 ? '+' : ''}$${grand}</div>
     <div class="grand-subtitle">${sideLabel} total</div>`;
+  }
 
   // Match breakdowns
   const container = document.getElementById('settlementMatches');
@@ -1338,7 +1416,7 @@ function renderSettlement() {
     html += `
       <div class="settlement-match" data-match="${md.index}">
         <div class="settlement-match-header">
-          <span class="settlement-match-title">Match ${md.index+1}</span>
+          <span class="settlement-match-title">${+state.gameType === 6 ? md.match.pairing : `Match ${md.index + 1}`}</span>
           <span class="settlement-match-amount ${amtCls}">${md.total >= 0 ? '+' : ''}$${md.total}</span>
         </div>
         <div class="settlement-match-body">
@@ -1364,7 +1442,10 @@ function renderSettlement() {
       html += `</div>`;
     });
 
-    const owedText = md.total > 0 ? `Opponents owe $${md.total}` : md.total < 0 ? `${sideLabel} owes $${Math.abs(md.total)}` : 'Push';
+    const aNames = md.match.teamA.map(pname).join(' + ');
+    const owedText = +state.gameType === 6
+      ? (md.total > 0 ? `${aNames} collect $${md.total}` : md.total < 0 ? `${aNames} owe $${Math.abs(md.total)}` : 'Push')
+      : (md.total > 0 ? `Opponents owe $${md.total}` : md.total < 0 ? `${sideLabel} owes $${Math.abs(md.total)}` : 'Push');
     html += `
           <div class="settlement-owed ${md.total > 0 ? 'positive' : md.total < 0 ? 'negative' : ''}">${owedText}</div>
         </div>
@@ -1382,9 +1463,18 @@ function renderSettlement() {
   // Share button
   document.getElementById('shareBtn').onclick = () => {
     const lines = [`Waialae Game — ${new Date().toLocaleDateString()}`];
-    lines.push(`${sideLabel}: ${grand >= 0 ? '+' : ''}$${grand}`);
+    if (+state.gameType === 6) {
+      const amounts = playerSignedAmounts(matchData.map(md => md.total), matchData.map(md => md.match));
+      activePlayers().forEach((p, i) => {
+        const a = amounts[i] || 0;
+        lines.push(`${p.name}: ${a >= 0 ? '+' : ''}$${a}`);
+      });
+    } else {
+      lines.push(`${sideLabel}: ${grand >= 0 ? '+' : ''}$${grand}`);
+    }
     matchData.forEach(md => {
-      lines.push(`Match ${md.index+1} (${md.match.label}): ${md.total >= 0 ? '+' : ''}$${md.total}`);
+      const title = +state.gameType === 6 ? md.match.pairing : `Match ${md.index + 1}`;
+      lines.push(`${title} (${md.match.label}): ${md.total >= 0 ? '+' : ''}$${md.total}`);
     });
     const text = lines.join('\n');
     if (navigator.share) {
@@ -1431,7 +1521,7 @@ if (!state.archivedRounds) state.archivedRounds = [];
 let syncDebounce = null;
 
 function suggestRoundCode() {
-  const nameIndex = +state.gameType === 4 ? 0 : +state.wheelA;
+  const nameIndex = +state.gameType === 5 ? +state.wheelA : 0;
   const wheelName = pname(nameIndex).replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 8);
   const d = new Date();
   const mm = String(d.getMonth() + 1).padStart(2, '0');

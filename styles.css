@@ -841,6 +841,39 @@ header h1 {
   font-style: italic;
 }
 
+.ledger {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+.ledger-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+.ledger-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--walnut);
+}
+.ledger-amt {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.ledger-amt.positive { color: var(--green-muted); }
+.ledger-amt.negative { color: var(--burgundy); }
+.ledger-amt.zero { color: var(--walnut-light); }
+
+#gameTypePills .pill {
+  padding: 12px 8px;
+  font-size: 14px;
+}
+
 /* At-Risk Banner */
 .at-risk-banner {
   background: #f5e6c8;
