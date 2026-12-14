@@ -22,8 +22,10 @@
   <!-- Tab: Setup -->
   <div class="tab-view" id="tab-setup">
     <header>
-      <h1>Waialae Game</h1>
-      <p class="subtitle">Bet Tracker</p>
+      <div class="header-titles">
+        <h1>Waialae Game</h1>
+        <p class="subtitle">Bet Tracker</p>
+      </div>
       <button type="button" class="header-text-btn open-scorecard">Scorecard</button>
     </header>
     <div class="tab-content">
@@ -111,7 +113,9 @@
   <!-- Tab: Scorecard -->
   <div class="tab-view hidden" id="tab-scorecard">
     <div class="hole-header">
-      <button type="button" class="header-text-btn open-scorecard">Scorecard</button>
+      <div class="hole-header-top">
+        <button type="button" class="header-text-btn open-scorecard">Scorecard</button>
+      </div>
       <div class="hole-progress" id="holeProgress"></div>
       <div class="hole-display">
         <button class="hole-arrow" id="holePrev">&lsaquo;</button>
@@ -131,7 +135,9 @@
   <!-- Tab: Matches -->
   <div class="tab-view hidden" id="tab-matches">
     <header>
-      <h1>Matches</h1>
+      <div class="header-titles">
+        <h1>Matches</h1>
+      </div>
       <button type="button" class="header-text-btn open-scorecard">Scorecard</button>
     </header>
     <div class="tab-content">
@@ -144,7 +150,9 @@
   <!-- Tab: Detail -->
   <div class="tab-view hidden" id="tab-detail">
     <header>
-      <h1>Detail</h1>
+      <div class="header-titles">
+        <h1>Detail</h1>
+      </div>
       <button type="button" class="header-text-btn open-scorecard">Scorecard</button>
     </header>
     <div class="tab-content">
@@ -160,13 +168,22 @@
   <!-- Tab: Settlement -->
   <div class="tab-view hidden" id="tab-settlement">
     <header>
-      <h1>Settlement</h1>
+      <div class="header-titles">
+        <h1>Settlement</h1>
+      </div>
       <button type="button" class="header-text-btn open-scorecard">Scorecard</button>
     </header>
     <div class="tab-content">
-      <div class="card calc-card" id="quickCalc">
-        <div class="card-label">Quick calculator</div>
-        <p class="calc-hint">Nine first, then presses. Example: 2UP, AS, 2DN.</p>
+      <div class="round-settle">
+        <div class="card-label">This round</div>
+        <p class="calc-hint">Pays from the scores you entered.</p>
+        <div class="grand-total-card" id="settlementGrandTotal"></div>
+        <div id="settlementMatches"></div>
+        <button class="btn-share" id="shareBtn">Copy Summary</button>
+      </div>
+      <details class="card calc-card" id="quickCalc">
+        <summary class="card-label">Optional calculator</summary>
+        <p class="calc-hint">Type standings to check a match. Does not change This round. Example: 2UP, AS, 2DN.</p>
         <label class="calc-field-label" for="calcFront">Front 9</label>
         <input class="calc-input" id="calcFront" type="text" placeholder="2UP, AS, 2DN" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false">
         <div class="calc-field-label" id="calcH9Label">Hole 9</div>
@@ -192,10 +209,7 @@
         <div class="calc-error" id="calcError" hidden></div>
         <div id="calcResult"></div>
         <button type="button" class="btn-backup calc-reset" id="calcReset">Reset</button>
-      </div>
-      <div class="grand-total-card" id="settlementGrandTotal"></div>
-      <div id="settlementMatches"></div>
-      <button class="btn-share" id="shareBtn">Copy Summary</button>
+      </details>
     </div>
   </div>
 

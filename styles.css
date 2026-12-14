@@ -274,8 +274,11 @@ body {
 header {
   background: var(--green-deep);
   color: var(--cream);
-  padding: 20px 16px 16px;
-  text-align: center;
+  padding: 16px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
   position: relative;
 }
 header::after {
@@ -285,18 +288,25 @@ header::after {
   height: 3px;
   background: linear-gradient(90deg, transparent, var(--gold), transparent);
 }
+.header-titles {
+  grid-column: 1;
+  min-width: 0;
+  text-align: center;
+}
 header h1 {
   font-family: var(--font-display);
   font-weight: 900;
-  font-size: 28px;
+  font-size: clamp(18px, 5vw, 28px);
   letter-spacing: 1px;
   text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .header-text-btn {
-  position: absolute;
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
+  grid-column: 2;
+  justify-self: end;
+  box-sizing: border-box;
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid rgba(201,168,76,0.45);
@@ -311,9 +321,10 @@ header h1 {
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .header-text-btn:active {
-  transform: translateY(-50%) scale(0.97);
+  transform: scale(0.97);
 }
 .subtitle {
   font-family: var(--font-display);
@@ -652,21 +663,21 @@ header h1 {
   background: linear-gradient(90deg, transparent, var(--gold), transparent);
 }
 
-.hole-header .header-text-btn {
-  top: 6px;
-  transform: none;
-  min-height: 36px;
-  z-index: 1;
+.hole-header-top {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 8px;
 }
-.hole-header .header-text-btn:active {
-  transform: scale(0.97);
+.hole-header .header-text-btn {
+  position: static;
+  min-height: 36px;
+  width: auto;
 }
 .hole-progress {
   display: flex;
   gap: 4px;
   justify-content: center;
   margin-bottom: 12px;
-  padding-right: 92px;
 }
 .hole-dot {
   width: 14px; height: 14px;
@@ -884,8 +895,41 @@ header h1 {
   font-size: 14px;
 }
 
+.round-settle {
+  margin-bottom: 20px;
+}
+.round-settle .card-label {
+  margin-bottom: 4px;
+}
+.round-settle .calc-hint {
+  margin-bottom: 12px;
+}
 .calc-card {
   margin-bottom: 14px;
+}
+.calc-card > summary.card-label {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  margin: -4px 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.calc-card > summary.card-label::-webkit-details-marker {
+  display: none;
+}
+.calc-card > summary.card-label::after {
+  content: '▸';
+  font-size: 14px;
+  color: var(--gold-dim);
+  flex-shrink: 0;
+}
+.calc-card[open] > summary.card-label::after {
+  content: '▾';
 }
 .calc-hint {
   font-size: 13px;
