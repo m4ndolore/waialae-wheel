@@ -652,11 +652,21 @@ header h1 {
   background: linear-gradient(90deg, transparent, var(--gold), transparent);
 }
 
+.hole-header .header-text-btn {
+  top: 6px;
+  transform: none;
+  min-height: 36px;
+  z-index: 1;
+}
+.hole-header .header-text-btn:active {
+  transform: scale(0.97);
+}
 .hole-progress {
   display: flex;
   gap: 4px;
   justify-content: center;
   margin-bottom: 12px;
+  padding-right: 92px;
 }
 .hole-dot {
   width: 14px; height: 14px;
