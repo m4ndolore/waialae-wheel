@@ -216,36 +216,57 @@ function escapeHtml(s) {
   }[c]));
 }
 
+function scorecardHoleCell(g, d) {
+  const has = !(g === null || g === '' || g === undefined);
+  const dotCls = d === 0 ? '' : d >= 2 ? ' card-dots-2' : ' card-dots-1';
+  const dotsHtml = d > 0 ? `<span class="card-dots${dotCls}" aria-label="${d} stroke${d === 1 ? '' : 's'}"></span>` : '';
+  const grossHtml = has ? `<span class="card-gross">${+g}</span>` : '';
+  return `<td class="card-hole">${grossHtml}${dotsHtml}</td>`;
+}
+
 function buildScorecardHTML(players, scores, si) {
   const n = players.length;
   const hcps = players.map(p => +p.hcp || 0);
   const low = n ? Math.min(...hcps) : 0;
   const diffs = hcps.map(h => Math.max(0, h - low));
+  const allDots = diffs.map(d => si.map(idx => holeDots(d, idx)));
 
   let holeHeads = '';
   for (let h = 1; h <= 18; h++) {
     holeHeads += `<th class="card-col-hole"><span class="card-hole-n">${h}</span><span class="card-si">${si[h - 1]}</span></th>`;
   }
 
-  let rows = '';
+  let landRows = '';
   for (let i = 0; i < n; i++) {
-    const dotsByHole = si.map(idx => holeDots(diffs[i], idx));
+    const dotsByHole = allDots[i];
     const tot = playerRoundTotals(scores, i, dotsByHole);
     let cells = '';
-    for (let h = 0; h < 18; h++) {
-      const g = scores[h]?.[i];
-      const has = !(g === null || g === '' || g === undefined);
-      const d = dotsByHole[h];
-      const dotCls = d === 0 ? '' : d >= 2 ? ' card-dots-2' : ' card-dots-1';
-      const dotsHtml = d > 0 ? `<span class="card-dots${dotCls}" aria-label="${d} stroke${d === 1 ? '' : 's'}"></span>` : '';
-      const grossHtml = has ? `<span class="card-gross">${+g}</span>` : '';
-      cells += `<td class="card-hole">${grossHtml}${dotsHtml}</td>`;
-    }
+    for (let h = 0; h < 18; h++) cells += scorecardHoleCell(scores[h]?.[i], dotsByHole[h]);
     const total = tot ? `${tot.gross}/${tot.net}` : '—';
-    rows += `<tr><th class="card-name">${escapeHtml(players[i].name)}</th><th class="card-hcp">${hcps[i]}</th>${cells}<td class="card-total">${total}</td></tr>`;
+    landRows += `<tr><th class="card-name">${escapeHtml(players[i].name)}</th><th class="card-hcp">${hcps[i]}</th>${cells}<td class="card-total">${total}</td></tr>`;
   }
 
-  return `<table class="trad-card"><thead><tr><th class="card-name">Player</th><th class="card-hcp">HCP</th>${holeHeads}<th class="card-total">Total</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const land = `<table class="trad-card"><thead><tr><th class="card-name">Player</th><th class="card-hcp">HCP</th>${holeHeads}<th class="card-total">Total</th></tr></thead><tbody>${landRows}</tbody></table>`;
+
+  let portHeads = '<th class="card-corner">Hole</th><th class="card-si-head">SI</th>';
+  for (let i = 0; i < n; i++) {
+    portHeads += `<th class="card-player">${escapeHtml(players[i].name)}<span class="card-hcp">${hcps[i]}</span></th>`;
+  }
+  let portRows = '';
+  for (let h = 0; h < 18; h++) {
+    let cells = '';
+    for (let i = 0; i < n; i++) cells += scorecardHoleCell(scores[h]?.[i], allDots[i][h]);
+    portRows += `<tr><th class="card-hole-n" scope="row">${h + 1}</th><th class="card-si-cell">${si[h]}</th>${cells}</tr>`;
+  }
+  let totCells = '';
+  for (let i = 0; i < n; i++) {
+    const tot = playerRoundTotals(scores, i, allDots[i]);
+    totCells += `<td class="card-total">${tot ? `${tot.gross}/${tot.net}` : '—'}</td>`;
+  }
+  portRows += `<tr class="card-total-row"><th class="card-corner" colspan="2">Total</th>${totCells}</tr>`;
+  const port = `<table class="trad-card trad-card-p"><thead><tr>${portHeads}</tr></thead><tbody>${portRows}</tbody></table>`;
+
+  return `<div class="trad-card-landscape">${land}</div><div class="trad-card-portrait">${port}</div>`;
 }
 
 function net(playerIndex, hidx) {
@@ -429,7 +450,7 @@ function parseStandingToken(tok) {
 
 function parseStandingList(s) {
   const raw = String(s || '').trim();
-  if (!raw) return { error: 'Enter a main standing (2UP, AS, 2DN).' };
+  if (!raw) return { error: 'Enter how the nine stands (2UP, AS, 2DN).' };
   const parts = raw.split(/[,/;]+/).map(x => x.trim()).filter(Boolean);
   const vals = parts.map(parseStandingToken);
   if (!vals.length || vals.some(v => v === null)) {
