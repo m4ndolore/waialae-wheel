@@ -72,6 +72,13 @@ eq('landscape layout present', html.includes('trad-card-landscape'), true);
 eq('portrait layout present', html.includes('trad-card-portrait'), true);
 eq('portrait players as columns', html.includes('card-player'), true);
 
+const magooRow = html.match(/<tr><th class="card-name">Magoo[\s\S]*?<\/tr>/)[0];
+eq('lowest hcp still gets full-hcp dots', (magooRow.match(/class="card-dots/g) || []).length, 7);
+const scores18 = Array.from({ length: 18 }, () => [4, 5]);
+const magooDots = si.map(idx => holeDots(7, idx));
+eq('full 18 net is gross minus course hcp', playerRoundTotals(scores18, 0, magooDots), { gross: 72, net: 65 });
+eq('course hcp 7 is seven strokes', magooDots.reduce((a, b) => a + b, 0), 7);
+
 if (failed) {
   console.error('\n' + failed + ' failed');
   process.exit(1);

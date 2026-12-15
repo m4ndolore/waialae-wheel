@@ -189,6 +189,25 @@ eq('parse close W', parseClose('W'), 1);
 eq('parse close T', parseClose('T'), 0);
 eq('parse close L', parseClose('lose'), -1);
 
+eval(extractFn('st'));
+eval(extractFn('settlementLineCopy'));
+eq('line 2UP keeps money', settlementLineCopy({
+  name: 'Front', kind: 'main', end: 9, status: { 9: 2 }, note: '',
+  final: { state: 'settled', amount: 10 }
+}), { left: 'Front 2UP', right: '+$10' });
+eq('line AS shows Push', settlementLineCopy({
+  name: 'Back', kind: 'main', end: 18, status: { 18: 0 }, note: '',
+  final: { state: 'settled', amount: 0 }
+}), { left: 'Back AS', right: 'Push' });
+eq('press standing plus note', settlementLineCopy({
+  name: 'Front Press 1', kind: 'press', end: 9, status: { 9: -2 }, note: 'doubled at 9',
+  final: { state: 'doubled at 18', amount: -20 }
+}), { left: 'Front Press 1 2DN (doubled at 9)', right: '$-20' });
+eq('erased press keeps state', settlementLineCopy({
+  name: 'Back Press 1', kind: 'press', end: 18, status: { 18: 2 }, note: '',
+  final: { state: 'erased at 18', amount: 0 }
+}), { left: 'Back Press 1 2UP', right: 'erased at 18' });
+
 {
   const front = parseStandingList('2UP, AS, 2DN');
   const back = parseStandingList('AS, 2UP, AS');

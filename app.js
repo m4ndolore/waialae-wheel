@@ -227,9 +227,7 @@ function scorecardHoleCell(g, d) {
 function buildScorecardHTML(players, scores, si) {
   const n = players.length;
   const hcps = players.map(p => +p.hcp || 0);
-  const low = n ? Math.min(...hcps) : 0;
-  const diffs = hcps.map(h => Math.max(0, h - low));
-  const allDots = diffs.map(d => si.map(idx => holeDots(d, idx)));
+  const allDots = hcps.map(h => si.map(idx => holeDots(h, idx)));
 
   let holeHeads = '';
   for (let h = 1; h <= 18; h++) {
@@ -343,6 +341,22 @@ function resultForHole(hidx, game, matchIndex) {
 }
 
 function st(v) { return v === 0 ? 'AS' : v > 0 ? `${v}UP` : `${Math.abs(v)}DN`; }
+
+function settlementLineCopy(line) {
+  const endVal = line.kind !== 'adjustment' && line.status && line.end != null
+    ? line.status[line.end]
+    : undefined;
+  const standing = endVal === undefined ? '' : st(endVal);
+  const note = line.note ? ` (${line.note})` : '';
+  const left = `${line.name}${standing ? ' ' + standing : ''}${note}`;
+  const amt = line.final ? line.final.amount : 0;
+  let right;
+  if (amt) right = (amt > 0 ? '+' : '') + '$' + amt;
+  else if (line.kind === 'adjustment') right = line.final ? line.final.state : '';
+  else if (!line.final || line.final.state === 'settled' || line.final.state === 'pushed at 18' || line.final.state === 'pushed at 9') right = 'Push';
+  else right = line.final.state;
+  return { left, right };
+}
 
 function runSegment(game, matchIndex, name, start, end, value, pressable) {
   const lines = [], active = [];
@@ -1521,10 +1535,11 @@ function renderSettlement() {
         const doubled = l.note && l.note.includes('doubled');
         const lCls = l.kind === 'adjustment' ? 'adjustment' : wiped ? 'wiped' : doubled ? 'doubled' : '';
         const aCls = l.final.amount > 0 ? 'positive' : l.final.amount < 0 ? 'negative' : '';
+        const copy = settlementLineCopy(l);
         html += `
           <div class="settlement-line ${lCls}">
-            <span>${l.name}${l.note ? ' (' + l.note + ')' : ''}</span>
-            <span class="${aCls}">${l.final.amount !== 0 ? (l.final.amount > 0 ? '+' : '') + '$' + l.final.amount : l.final.state}</span>
+            <span>${copy.left}</span>
+            <span class="${aCls}">${copy.right}</span>
           </div>`;
       });
       html += `</div>`;
