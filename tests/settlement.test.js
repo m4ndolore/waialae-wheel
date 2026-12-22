@@ -1,169 +1,6 @@
-// Pure settlement tests for Waialae Master Specification v1.0
+// Settlement tests: Waialae Master Specification v1.0, press settlement
+// revised by Magoo 22 Dec 2026. Functions are loaded from app.js.
 // Run: node tests/settlement.test.js
-
-function qualifyPress(mainFromWinner, closeFromWinner, stake) {
-  if (closeFromWinner > 0) {
-    const decided = Math.abs(mainFromWinner - closeFromWinner) >= 2;
-    return decided ? 2 * stake : stake;
-  }
-  if (closeFromWinner === 0 && mainFromWinner >= 0) return stake;
-  return 0;
-}
-
-function settleFrontPress(pressStanding, firstMain, h9, secondMain, h18, stake) {
-  if (pressStanding === 0) return { amount: 0, state: 'pushed at 9', carried: false, value: stake };
-  const w = Math.sign(pressStanding);
-  const v = qualifyPress(w * firstMain, w * h9, stake);
-  if (v === 0) return { amount: 0, state: 'erased at 9', carried: false, value: stake };
-  if (secondMain === undefined || secondMain === null) {
-    return { amount: null, state: 'carried', carried: true, value: v, w };
-  }
-  if (w * secondMain < 0) return { amount: 0, state: 'erased (lost back)', carried: true, value: v, w };
-  if (h18 === null || h18 === undefined) {
-    return { amount: null, state: 'carried', carried: true, value: v, w };
-  }
-  if (w * h18 > 0) return { amount: w * (2 * v), state: 'doubled at 18', carried: true, value: 2 * v, w };
-  return { amount: w * v, state: 'paid at 18', carried: true, value: v, w };
-}
-
-function settleBackPress(pressStanding, secondMain, h18, stake) {
-  if (pressStanding === 0) return { amount: 0, state: 'pushed at 18' };
-  const w = Math.sign(pressStanding);
-  const v = qualifyPress(w * secondMain, w * h18, stake);
-  if (v === 0) return { amount: 0, state: 'erased at 18', w };
-  return { amount: w * v, state: v === 2 * stake ? 'doubled at 18' : 'paid at 18', w, value: v };
-}
-
-function pressOutCap(secondMain, secondPayout, backPressPayouts) {
-  if (!secondMain) return 0;
-  const group = secondPayout + backPressPayouts;
-  if (group * secondMain < 0) return -group;
-  return 0;
-}
-
-function settleGame(input) {
-  const { firstMain, h9, secondMain, h18, frontPresses, backPresses, stake } = input;
-  const first = Math.sign(firstMain) * stake;
-  const second = Math.sign(secondMain) * stake;
-  const overall = Math.sign(firstMain + secondMain) * 2 * stake;
-  const carried = frontPresses.map(p => settleFrontPress(p, firstMain, h9, secondMain, h18, stake).amount);
-  const neu = backPresses.map(p => settleBackPress(p, secondMain, h18, stake).amount);
-  const newSum = neu.reduce((a, b) => a + b, 0);
-  const cap = pressOutCap(secondMain, second, newSum);
-  const total = first + carried.reduce((a, b) => a + b, 0) + second + newSum + cap + overall;
-  return { first, second, overall, carried, neu, cap, total };
-}
-
-let failed = 0;
-function eq(name, got, want) {
-  const ok = JSON.stringify(got) === JSON.stringify(want);
-  if (!ok) {
-    failed++;
-    console.error('FAIL', name, '\n  got ', got, '\n  want', want);
-  } else {
-    console.log('ok  ', name);
-  }
-}
-
-const stake = 10;
-
-// Qualification table from press winner's perspective
-eq('qualify win+lose close', qualifyPress(1, -1, stake), 0);
-eq('qualify win+tie close', qualifyPress(1, 0, stake), 10);
-eq('qualify win+win close, main AS entering', qualifyPress(1, 1, stake), 10);
-eq('qualify tie+lose close', qualifyPress(0, -1, stake), 0);
-eq('qualify tie+tie close', qualifyPress(0, 0, stake), 10);
-eq('qualify tie+win close, main 1DN entering', qualifyPress(0, 1, stake), 10);
-eq('qualify lose+lose close', qualifyPress(-1, -1, stake), 0);
-eq('qualify lose+tie close', qualifyPress(-1, 0, stake), 0);
-eq('qualify lose+win close, main 2DN entering (rescue)', qualifyPress(-1, 1, stake), 20);
-eq('qualify main 1UP entering, win close', qualifyPress(2, 1, stake), 10);
-eq('qualify main 2UP entering, win close', qualifyPress(3, 1, stake), 20);
-eq('qualify main 3DN entering, win close', qualifyPress(-2, 1, stake), 20);
-
-// Dec 11 2026 aggregate (section 4)
-{
-  const r = settleGame({
-    firstMain: 2, h9: -1, secondMain: 0, h18: 1,
-    frontPresses: [0, -2], backPresses: [2, 0], stake
-  });
-  eq('dec11 agg front main', r.first, 10);
-  eq('dec11 agg fp1 push', r.carried[0], 0);
-  eq('dec11 agg fp2 lost 9 back tied', r.carried[1], -20);
-  eq('dec11 agg back main', r.second, 0);
-  eq('dec11 agg bp1 won 18, back AS entering', r.neu[0], 10);
-  eq('dec11 agg bp2 push', r.neu[1], 0);
-  eq('dec11 agg overall', r.overall, 20);
-  eq('dec11 agg total', r.total, 20);
-}
-
-// Dec 11 2026 low net
-{
-  const r = settleGame({
-    firstMain: 2, h9: -1, secondMain: 1, h18: 0,
-    frontPresses: [0, -2], backPresses: [-1], stake
-  });
-  eq('dec11 ln front main', r.first, 10);
-  eq('dec11 ln fp1 push', r.carried[0], 0);
-  eq('dec11 ln fp2 killed by back loss', r.carried[1], 0);
-  eq('dec11 ln back main', r.second, 10);
-  eq('dec11 ln bp1 opponents lost back tied 18', r.neu[0], 0);
-  eq('dec11 ln overall', r.overall, 20);
-  eq('dec11 ln total', r.total, 40);
-}
-
-// Earlier low net: front 1DN, winning press doubled on 9, back 2UP, presses AS+2UP, 18 tied, overall 1UP
-{
-  const r = settleGame({
-    firstMain: -1, h9: 1, secondMain: 2, h18: 0,
-    frontPresses: [2], backPresses: [0, 2], stake
-  });
-  eq('earlier ln front main', r.first, -10);
-  eq('earlier ln rescued press doubled 9', r.carried[0], 20);
-  eq('earlier ln back main', r.second, 10);
-  eq('earlier ln bp push', r.neu[0], 0);
-  eq('earlier ln bp 2up tied 18', r.neu[1], 10);
-  eq('earlier ln overall', r.overall, 20);
-  eq('earlier ln total', r.total, 50);
-}
-
-// Carried press: front 1UP entering 9, win 9 → face; win back, win 18 → double
-{
-  const r = settleFrontPress(2, 2, 1, 2, 1, stake);
-  eq('carried face then double', r.amount, 20);
-}
-
-// Carried press: front 2DN entering 9, win 9 → double; win back, win 18 → 4x
-{
-  const r = settleFrontPress(2, -1, 1, 2, 1, stake);
-  eq('carried double double', r.amount, 40);
-}
-
-// Magoo's round, Dec 2026 aggregate back nine (A vs B).
-// Entering 18: back main AS, press 1 2DN, press 2 AS. Won 18: 1UP, 1DN, 1UP.
-// Back main undecided entering 18, so press 2 pays face value.
-{
-  const r = settleBackPress(1, 1, 1, stake);
-  eq('magoo bp2 face value, back AS entering 18', r.amount, 10);
-  eq('magoo bp2 state', r.state, 'paid at 18');
-  eq('magoo bp1 opponents lost 18', settleBackPress(-1, 1, 1, stake).amount, 0);
-}
-
-// Carried press: lose back → dead even if win 18
-{
-  const r = settleFrontPress(2, 2, 1, -2, 1, stake);
-  eq('carried dead on lost back', r.amount, 0);
-}
-
-// New back press cannot press out a won nine
-{
-  const cap = pressOutCap(2, 10, -20);
-  eq('press-out cap', cap, 10);
-}
-{
-  const cap = pressOutCap(0, 0, -20);
-  eq('no cap when back tied', cap, 0);
-}
 
 const fs = require('fs');
 const path = require('path');
@@ -186,12 +23,91 @@ function extractFn(name) {
   }
   return '';
 }
-function strip(s) {
-  return s.replace(/\s+/g, ' ').trim();
+eval(extractFn('settleClosingPresses'));
+eval(extractFn('pressOutCap'));
+eval(extractFn('carryFrontPresses'));
+eval(extractFn('settleGame'));
+
+let failed = 0;
+function eq(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) {
+    failed++;
+    console.error('FAIL', name, '\n  got ', got, '\n  want', want);
+  } else {
+    console.log('ok  ', name);
+  }
 }
-eq('app.js qualifyPress in sync', strip(extractFn('qualifyPress')), strip(qualifyPress.toString()));
-eq('app.js pressOutCap in sync', strip(extractFn('pressOutCap')), strip(pressOutCap.toString()));
-eq('app.js settleGame in sync', strip(extractFn('settleGame')), strip(settleGame.toString()));
+
+const stake = 10;
+const amounts = r => r.map(o => o.amount);
+
+// Magoo's required examples (22 Dec 2026). Our perspective, a new nine's
+// main and presses at the closing hole, no carried presses or overall.
+function nine(main, close, presses) {
+  const second = Math.sign(main) * stake;
+  const p = amounts(settleClosingPresses(main, close, presses, stake)).reduce((a, b) => a + b, 0);
+  const cap = pressOutCap(main, second, p);
+  return { main: second, presses: p + cap, total: second + p + cap };
+}
+eq('ex1 3UP,1UP win', nine(4, 1, [2]), { main: 10, presses: 20, total: 30 });
+eq('ex2 3UP,1UP tie', nine(3, 0, [1]), { main: 10, presses: 10, total: 20 });
+eq('ex3 3UP,1UP lose', nine(2, -1, [0]), { main: 10, presses: 0, total: 10 });
+eq('ex4 2UP,AS win', nine(3, 1, [1]), { main: 10, presses: 20, total: 30 });
+eq('ex5 2UP,AS lose', nine(1, -1, [-1]), { main: 10, presses: -10, total: 0 });
+eq('ex6 AS,2DN,AS win', nine(1, 1, [-1, 1]), { main: 10, presses: 10, total: 20 });
+eq('ex7 1DN,1UP,1DN win', nine(0, 1, [2, 0]), { main: 0, presses: 20, total: 20 });
+
+// Closing-hole rules
+eq('win close cancels other side', amounts(settleClosingPresses(2, 1, [-1, 1], stake)), [0, 10]);
+eq('two of ours, one of theirs', amounts(settleClosingPresses(2, 1, [1, -1, 2], stake)), [10, 0, 20]);
+eq('lose close erases ours', amounts(settleClosingPresses(2, -1, [1], stake)), [0]);
+eq('tie close, main won', amounts(settleClosingPresses(1, 0, [1], stake)), [10]);
+eq('tie close, main tied', amounts(settleClosingPresses(0, 0, [1], stake)), [10]);
+eq('tie close, main lost', amounts(settleClosingPresses(-1, 0, [1], stake)), [0]);
+eq('tie close, both sides', amounts(settleClosingPresses(1, 0, [1, -1], stake)), [10, 0]);
+eq('lost main, one unmatched doubles', amounts(settleClosingPresses(-1, 1, [2], stake)), [20]);
+eq('lost main, bonus limited to one main bet', amounts(settleClosingPresses(-3, 1, [2, 1], stake)), [20, 10]);
+eq('pushed press pays 0', settleClosingPresses(1, 1, [0], stake)[0].outcome, 'push');
+
+// Carried front presses keep their survival and 18 doubling rules
+eq('carried double double', carryFrontPresses([2], 2, 1, 2, 1, stake)[0].amount, 40);
+eq('carried dead on lost back', carryFrontPresses([2], 2, 1, -2, 1, stake)[0].amount, 0);
+eq('carried face, tied back, lost 18', carryFrontPresses([1], 3, 0, 0, -1, stake)[0].amount, 10);
+
+// Dec 11 2026: low net $40, aggregate $30, total $70
+{
+  const ln = settleGame({ firstMain: 2, h9: -1, secondMain: 1, h18: 0, frontPresses: [0, -2], backPresses: [-1], stake });
+  const agg = settleGame({ firstMain: 2, h9: -1, secondMain: 0, h18: 1, frontPresses: [0, -2], backPresses: [2, 0], stake });
+  eq('dec11 agg fp2 doubled at 9, tied back', agg.carried[1], -20);
+  eq('dec11 agg bp1 unmatched, back tied', agg.neu[0], 20);
+  eq('dec11 low net', ln.total, 40);
+  eq('dec11 aggregate', agg.total, 30);
+  eq('dec11 total', ln.total + agg.total, 70);
+}
+
+// Latest round, Dec 2026 (A vs B): low net $20, aggregate $70, total $90
+{
+  const ln = settleGame({ firstMain: 5, h9: 1, secondMain: -1, h18: -1, frontPresses: [3, 1], backPresses: [1], stake });
+  const lnTie18 = settleGame({ firstMain: 5, h9: 1, secondMain: -1, h18: 0, frontPresses: [3, 1], backPresses: [1], stake });
+  const agg = settleGame({ firstMain: 3, h9: 0, secondMain: 1, h18: 1, frontPresses: [1], backPresses: [-1, 1], stake });
+  eq('latest agg fp1 face at 9, doubled at 18', agg.carried[0], 20);
+  eq('latest agg bp2 matched, face value', agg.neu, [0, 10]);
+  eq('latest low net', ln.total, 20);
+  eq('latest low net if 18 tied', lnTie18.total, 20);
+  eq('latest aggregate', agg.total, 70);
+  eq('latest total', ln.total + agg.total, 90);
+}
+
+// Earlier low net: front 1DN, winning press won 9, back 2UP, presses AS+2UP, 18 tied
+{
+  const r = settleGame({ firstMain: -1, h9: 1, secondMain: 2, h18: 0, frontPresses: [2], backPresses: [0, 2], stake });
+  eq('earlier ln press doubled at 9 on lost front', r.carried[0], 20);
+  eq('earlier ln total', r.total, 50);
+}
+
+eq('press-out cap', pressOutCap(2, 10, -20), 10);
+eq('no cap when back tied', pressOutCap(0, 0, -20), 0);
 
 eval(extractFn('parseStandingToken'));
 eval(extractFn('parseStandingList'));
@@ -238,7 +154,7 @@ eq('erased press keeps state', settlementLineCopy({
     secondMain: back.main, h18: parseClose('W'),
     frontPresses: front.presses, backPresses: back.presses, stake
   });
-  eq('calculator spec example total', r.total, 20);
+  eq('calculator spec example total', r.total, 30);
 }
 
 if (failed) {

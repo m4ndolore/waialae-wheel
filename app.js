@@ -419,17 +419,39 @@ function runSegment(game, matchIndex, name, start, end, value, pressable) {
   return lines;
 }
 
-// Master spec v1.0 (12 Dec 2026). Keep in sync with tests/settlement.test.js.
-// WIN = positive, LOSS = negative, TIE = 0, from the press winner's perspective.
-// Winning the closing hole doubles only when the main was already decided
-// (either side 2UP or more) entering that hole; otherwise it pays the stake.
-function qualifyPress(mainFromWinner, closeFromWinner, stake) {
-  if (closeFromWinner > 0) {
-    const decided = Math.abs(mainFromWinner - closeFromWinner) >= 2;
-    return decided ? 2 * stake : stake;
+// Master spec v1.0 (12 Dec 2026), press settlement revised by Magoo 22 Dec 2026.
+// Keep in sync with tests/settlement.test.js.
+// Newly originated presses at a closing hole (9 or 18). Standings use one fixed
+// perspective (+ = team A). Winning the closing hole cancels the other team's
+// winning presses; the winner's presses matched against them pay face value and
+// the unmatched ones double. If the winner lost the main, the doubling bonus is
+// limited to one main bet. A tied closing hole pays face value when the press
+// winner won or tied the main.
+function settleClosingPresses(main, close, presses, stake) {
+  const out = presses.map(p => ({ w: Math.sign(p), amount: 0, value: stake, outcome: p === 0 ? 'push' : 'erased' }));
+  if (close === 0) {
+    out.forEach(o => {
+      if (o.w !== 0 && o.w * main >= 0) Object.assign(o, { amount: o.w * stake, outcome: 'paid' });
+    });
+    return out;
   }
-  if (closeFromWinner === 0 && mainFromWinner >= 0) return stake;
-  return 0;
+  const w = Math.sign(close);
+  const cancelled = out.filter(o => o.w === -w).length;
+  let matched = 0;
+  let bonus = w * main < 0 ? stake : Infinity;
+  out.forEach(o => {
+    if (o.w !== w) return;
+    if (matched < cancelled) {
+      matched++;
+      Object.assign(o, { amount: w * stake, outcome: 'paid' });
+    } else if (bonus >= stake) {
+      bonus -= stake;
+      Object.assign(o, { amount: w * 2 * stake, value: 2 * stake, outcome: 'doubled' });
+    } else {
+      Object.assign(o, { amount: w * stake, outcome: 'paid' });
+    }
+  });
+  return out;
 }
 
 function pressOutCap(secondMain, secondPayout, backPressPayouts) {
@@ -439,28 +461,16 @@ function pressOutCap(secondMain, secondPayout, backPressPayouts) {
   return 0;
 }
 
-function settleFrontPress(pressStanding, firstMain, h9, secondMain, h18, stake) {
-  if (pressStanding === 0) return { amount: 0, state: 'pushed at 9', carried: false, value: stake };
-  const w = Math.sign(pressStanding);
-  const v = qualifyPress(w * firstMain, w * h9, stake);
-  if (v === 0) return { amount: 0, state: 'erased at 9', carried: false, value: stake };
-  if (secondMain === undefined || secondMain === null) {
-    return { amount: null, state: 'carried', carried: true, value: v, w };
-  }
-  if (w * secondMain < 0) return { amount: 0, state: 'erased (lost back)', carried: true, value: v, w };
-  if (h18 === null || h18 === undefined) {
-    return { amount: null, state: 'carried', carried: true, value: v, w };
-  }
-  if (w * h18 > 0) return { amount: w * (2 * v), state: 'doubled at 18', carried: true, value: 2 * v, w };
-  return { amount: w * v, state: 'paid at 18', carried: true, value: v, w };
-}
-
-function settleBackPress(pressStanding, secondMain, h18, stake) {
-  if (pressStanding === 0) return { amount: 0, state: 'pushed at 18' };
-  const w = Math.sign(pressStanding);
-  const v = qualifyPress(w * secondMain, w * h18, stake);
-  if (v === 0) return { amount: 0, state: 'erased at 18', w };
-  return { amount: w * v, state: v === 2 * stake ? 'doubled at 18' : 'paid at 18', w, value: v };
+// Carried front presses: lose the back main → dead. Win or tie the back,
+// then win 18 → double the carried value; otherwise retain.
+function carryFrontPresses(presses, firstMain, h9, secondMain, h18, stake) {
+  return settleClosingPresses(firstMain, h9, presses, stake).map(q => {
+    if (q.outcome === 'push' || q.outcome === 'erased') return { amount: 0, carried: false };
+    if (secondMain === undefined || secondMain === null) return { amount: null, carried: true };
+    if (q.w * secondMain < 0) return { amount: 0, carried: true };
+    if (h18 === undefined || h18 === null) return { amount: null, carried: true };
+    return { amount: q.w * (q.w * h18 > 0 ? 2 * q.value : q.value), carried: true };
+  });
 }
 
 function settleGame(input) {
@@ -468,8 +478,8 @@ function settleGame(input) {
   const first = Math.sign(firstMain) * stake;
   const second = Math.sign(secondMain) * stake;
   const overall = Math.sign(firstMain + secondMain) * 2 * stake;
-  const carried = frontPresses.map(p => settleFrontPress(p, firstMain, h9, secondMain, h18, stake).amount);
-  const neu = backPresses.map(p => settleBackPress(p, secondMain, h18, stake).amount);
+  const carried = carryFrontPresses(frontPresses, firstMain, h9, secondMain, h18, stake).map(p => p.amount);
+  const neu = settleClosingPresses(secondMain, h18, backPresses, stake).map(p => p.amount);
   const newSum = neu.reduce((a, b) => a + b, 0);
   const cap = pressOutCap(secondMain, second, newSum);
   const total = first + carried.reduce((a, b) => a + b, 0) + second + newSum + cap + overall;
@@ -519,31 +529,21 @@ function buildLines(game, matchIndex) {
   const h9 = resultForHole(8, game, matchIndex);
   const h18 = resultForHole(17, game, matchIndex);
 
-  // First-nine presses: qualify on front main + hole 9, then carry.
-  // Winning 9 doubles if the front was decided entering 9, else carries at face.
-  front.forEach(line => {
-    if (line.kind !== 'press') return;
-    if (h9 === null) return;
-
-    const pressStanding = line.status[9] ?? 0;
-    if (pressStanding === 0) {
-      line.final = {state: 'pushed at 9', amount: 0};
-      return;
-    }
-
-    const w = Math.sign(pressStanding);
-    const v = qualifyPress(w * (firstMain ?? 0), w * h9, stake);
-    if (v === 0) {
-      line.final = {state: 'erased at 9', amount: 0};
-      return;
-    }
-
-    line.carried = true;
-    line.pressWinnerSign = w;
-    line.carriedValue = v;
-    line.value = v;
-    line.note = v === 2 * stake ? 'doubled at 9' : 'carried at 9';
-  });
+  // First-nine presses settle together at hole 9, then the survivors carry.
+  const frontPressLines = front.filter(l => l.kind === 'press');
+  if (h9 !== null) {
+    const q = settleClosingPresses(firstMain ?? 0, h9, frontPressLines.map(l => l.status[9] ?? 0), stake);
+    frontPressLines.forEach((line, i) => {
+      const o = q[i];
+      if (o.outcome === 'push') { line.final = {state: 'pushed at 9', amount: 0}; return; }
+      if (o.outcome === 'erased') { line.final = {state: 'erased at 9', amount: 0}; return; }
+      line.carried = true;
+      line.pressWinnerSign = o.w;
+      line.carriedValue = o.value;
+      line.value = o.value;
+      line.note = o.outcome === 'doubled' ? 'doubled at 9' : 'carried at 9';
+    });
+  }
 
   // Carried first-nine presses: lose the back main → dead.
   // Win or tie the back, then win 18 → double, else retain. Lose 18 still pays.
@@ -567,27 +567,19 @@ function buildLines(game, matchIndex) {
     }
   });
 
-  // New second-nine presses: qualify on back main + hole 18. Lose 18 erases.
-  back.forEach(line => {
-    if (line.kind !== 'press' || line.final) return;
-    if (secondMain === undefined || h18 === null) return;
-
-    const pressStanding = line.status[18] ?? 0;
-    if (pressStanding === 0) {
-      line.final = {state: 'pushed at 18', amount: 0};
-      return;
-    }
-
-    const w = Math.sign(pressStanding);
-    const v = qualifyPress(w * secondMain, w * h18, stake);
-    if (v === 0) {
-      line.final = {state: 'erased at 18', amount: 0};
-      return;
-    }
-    line.value = v;
-    line.note = v === 2 * stake ? 'doubled at 18' : 'paid at 18';
-    line.final = {state: line.note, amount: w * v};
-  });
+  // New second-nine presses settle together at hole 18.
+  const backPressLines = back.filter(l => l.kind === 'press' && !l.final);
+  if (secondMain !== undefined && h18 !== null) {
+    const q = settleClosingPresses(secondMain, h18, backPressLines.map(l => l.status[18] ?? 0), stake);
+    backPressLines.forEach((line, i) => {
+      const o = q[i];
+      if (o.outcome === 'push') { line.final = {state: 'pushed at 18', amount: 0}; return; }
+      if (o.outcome === 'erased') { line.final = {state: 'erased at 18', amount: 0}; return; }
+      line.value = o.value;
+      line.note = o.outcome === 'doubled' ? 'doubled at 18' : 'paid at 18';
+      line.final = {state: line.note, amount: o.amount};
+    });
+  }
 
   [...front, ...back, ...overall].forEach(line => {
     if (line.kind !== 'main') return;
@@ -1150,7 +1142,7 @@ function renderAtRiskBanner() {
     });
     if (pressCount > 0) {
       banner.classList.remove('hidden');
-      banner.innerHTML = `<strong>Hole 9 approaching</strong> &mdash; ${pressCount} front press${pressCount > 1 ? 'es' : ''} at risk.<br>Win 9 = carry, doubled if the front was already decided (2UP or more) entering 9, else face value. Lose 9 = erased. Tied press = closed. Tied 9 carries if the press winner won or tied the front.`;
+      banner.innerHTML = `<strong>Hole 9 approaching</strong> &mdash; ${pressCount} front press${pressCount > 1 ? 'es' : ''} at risk.<br>Win 9 = the other side's presses are cancelled; yours matched against them carry at face, extra presses double. Lose 9 = erased. Tied press = closed. Tied 9 carries at face if the press winner won or tied the front.`;
       return;
     }
   }
@@ -1167,7 +1159,7 @@ function renderAtRiskBanner() {
     });
     if (pressCount > 0) {
       banner.classList.remove('hidden');
-      banner.innerHTML = `<strong>Hole 18 approaching</strong> &mdash; ${pressCount} press${pressCount > 1 ? 'es' : ''} at risk.<br>New back press: win 18 = double if the back was already decided (2UP or more) entering 18, else face value; lose 18 = erased; tie 18 pays if they won or tied the back. Carried front press: lose the back = dead; win 18 = double, else pay.`;
+      banner.innerHTML = `<strong>Hole 18 approaching</strong> &mdash; ${pressCount} press${pressCount > 1 ? 'es' : ''} at risk.<br>New back press: win 18 = the other side's presses are cancelled, yours matched against them pay face, extra presses double; lose 18 = erased; tie 18 pays face if they won or tied the back. Carried front press: lose the back = dead; win 18 = double, else pay.`;
       return;
     }
   }
