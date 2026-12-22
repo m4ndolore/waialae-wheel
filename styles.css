@@ -63,7 +63,8 @@ body {
 
 .tab-content {
   padding: 16px;
-  padding-bottom: 24px;
+  /* Clear the feedback button so it never covers the last line. */
+  padding-bottom: 80px;
 }
 
 /* Viewer Banner */
@@ -1285,6 +1286,26 @@ header h1 {
   color: var(--walnut-light);
 }
 .settlement-line.doubled { color: var(--gold-dim); }
+.settlement-subtotal {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-weight: 700;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.settlement-game-section + .settlement-game-section {
+  margin-top: 10px;
+  border-top: 2px solid var(--border);
+  padding-top: 14px;
+}
+.settlement-match-teams {
+  font-size: 13px;
+  color: var(--walnut-light);
+  margin: 10px 0;
+}
 .settlement-line.adjustment {
   font-style: italic;
   color: var(--walnut-light);
