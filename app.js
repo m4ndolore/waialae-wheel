@@ -302,6 +302,13 @@ function matchupsFor(n, names, wheelA, wheelB) {
   }));
 }
 
+// Card title: 6-player names the teams, 4-player names the players, wheel numbers the match.
+function matchTitle(m, mi) {
+  if (+state.gameType === 6) return m.pairing.replace(/\b([ABC])\b/g, 'Team $1');
+  if (+state.gameType === 4) return m.label;
+  return `Match ${mi + 1}`;
+}
+
 function getMatchups() {
   return matchupsFor(+state.gameType, state.players.map(p => p.name), state.wheelA, state.wheelB);
 }
@@ -1224,10 +1231,10 @@ function renderMatchCards() {
     html += `
       <div class="match-card" data-match="${mi}">
         <div class="match-card-header">
-          <span class="match-card-title">${+state.gameType === 6 ? m.pairing : `Match ${mi + 1}`}</span>
+          <span class="match-card-title">${escapeHtml(matchTitle(m, mi))}</span>
           <span class="match-card-amount ${amtCls}">${matchTotal >= 0 ? '+' : ''}$${matchTotal}</span>
         </div>
-        <div class="match-card-teams">${m.label}</div>
+        ${+state.gameType === 4 ? '' : `<div class="match-card-teams">${escapeHtml(m.label)}</div>`}
         <div class="match-card-games">
           <div class="game-badge">
             <span class="game-badge-label">Low Net</span>
@@ -1518,18 +1525,19 @@ function renderSettlement() {
     html += `
       <div class="settlement-match" data-match="${md.index}">
         <div class="settlement-match-header">
-          <span class="settlement-match-title">${+state.gameType === 6 ? md.match.pairing : `Match ${md.index + 1}`}</span>
+          <span class="settlement-match-title">${escapeHtml(matchTitle(md.match, md.index))}</span>
           <span class="settlement-match-amount ${amtCls}">${md.total >= 0 ? '+' : ''}$${md.total}</span>
         </div>
         <div class="settlement-match-body">
-          <div class="settlement-match-teams" style="font-size:13px;color:var(--walnut-light);margin-bottom:10px">${md.match.label}</div>`;
+          ${+state.gameType === 4 ? '' : `<div class="settlement-match-teams">${escapeHtml(md.match.label)}</div>`}`;
 
     ['lowNet','aggregate'].forEach(game => {
       const gd = md.games[game];
       const gCls = gd.total > 0 ? 'positive' : gd.total < 0 ? 'negative' : '';
+      const gameName = game === 'lowNet' ? 'Low Net' : 'Aggregate';
       html += `
         <div class="settlement-game-section">
-          <div class="settlement-game-title">${game === 'lowNet' ? 'Low Net' : 'Aggregate'} <span class="${gCls}">${gd.total >= 0 ? '+' : ''}$${gd.total}</span></div>`;
+          <div class="settlement-game-title">${gameName}</div>`;
       gd.lines.forEach(l => {
         const wiped = l.final.amount === 0 && l.kind === 'press';
         const doubled = l.note && l.note.includes('doubled');
@@ -1542,13 +1550,18 @@ function renderSettlement() {
             <span class="${aCls}">${copy.right}</span>
           </div>`;
       });
-      html += `</div>`;
+      html += `
+          <div class="settlement-subtotal">
+            <span>${gameName} total</span>
+            <span class="${gCls}">${gd.total >= 0 ? '+' : ''}$${gd.total}</span>
+          </div>
+        </div>`;
     });
 
     const aNames = md.match.teamA.map(pname).join(' + ');
     const owedText = +state.gameType === 6
       ? (md.total > 0 ? `${aNames} collect $${md.total}` : md.total < 0 ? `${aNames} owe $${Math.abs(md.total)}` : 'Push')
-      : (md.total > 0 ? `Opponents owe $${md.total}` : md.total < 0 ? `${sideLabel} owes $${Math.abs(md.total)}` : 'Push');
+      : (md.total > 0 ? `Opponents owe $${md.total}` : md.total < 0 ? `${sideLabel} ${+state.gameType === 4 ? 'owe' : 'owes'} $${Math.abs(md.total)}` : 'Push');
     html += `
           <div class="settlement-owed ${md.total > 0 ? 'positive' : md.total < 0 ? 'negative' : ''}">${owedText}</div>
         </div>
@@ -1576,8 +1589,9 @@ function renderSettlement() {
       lines.push(`${sideLabel}: ${grand >= 0 ? '+' : ''}$${grand}`);
     }
     matchData.forEach(md => {
-      const title = +state.gameType === 6 ? md.match.pairing : `Match ${md.index + 1}`;
-      lines.push(`${title} (${md.match.label}): ${md.total >= 0 ? '+' : ''}$${md.total}`);
+      const title = matchTitle(md.match, md.index);
+      const who = title === md.match.label ? title : `${title} (${md.match.label})`;
+      lines.push(`${who}: ${md.total >= 0 ? '+' : ''}$${md.total}`);
     });
     const text = lines.join('\n');
     if (navigator.share) {
