@@ -421,8 +421,13 @@ function runSegment(game, matchIndex, name, start, end, value, pressable) {
 
 // Master spec v1.0 (12 Dec 2026). Keep in sync with tests/settlement.test.js.
 // WIN = positive, LOSS = negative, TIE = 0, from the press winner's perspective.
+// Winning the closing hole doubles only when the main was already decided
+// (either side 2UP or more) entering that hole; otherwise it pays the stake.
 function qualifyPress(mainFromWinner, closeFromWinner, stake) {
-  if (closeFromWinner > 0) return 2 * stake;
+  if (closeFromWinner > 0) {
+    const decided = Math.abs(mainFromWinner - closeFromWinner) >= 2;
+    return decided ? 2 * stake : stake;
+  }
   if (closeFromWinner === 0 && mainFromWinner >= 0) return stake;
   return 0;
 }
@@ -515,7 +520,7 @@ function buildLines(game, matchIndex) {
   const h18 = resultForHole(17, game, matchIndex);
 
   // First-nine presses: qualify on front main + hole 9, then carry.
-  // Winning the closing hole rescues a lost main (double & carry).
+  // Winning 9 doubles if the front was decided entering 9, else carries at face.
   front.forEach(line => {
     if (line.kind !== 'press') return;
     if (h9 === null) return;
@@ -1145,7 +1150,7 @@ function renderAtRiskBanner() {
     });
     if (pressCount > 0) {
       banner.classList.remove('hidden');
-      banner.innerHTML = `<strong>Hole 9 approaching</strong> &mdash; ${pressCount} front press${pressCount > 1 ? 'es' : ''} at risk.<br>Win 9 = double &amp; carry (rescues a lost front). Lose 9 = erased. Tied press = closed. Tied 9 carries if the press winner won or tied the front.`;
+      banner.innerHTML = `<strong>Hole 9 approaching</strong> &mdash; ${pressCount} front press${pressCount > 1 ? 'es' : ''} at risk.<br>Win 9 = carry, doubled if the front was already decided (2UP or more) entering 9, else face value. Lose 9 = erased. Tied press = closed. Tied 9 carries if the press winner won or tied the front.`;
       return;
     }
   }
@@ -1162,7 +1167,7 @@ function renderAtRiskBanner() {
     });
     if (pressCount > 0) {
       banner.classList.remove('hidden');
-      banner.innerHTML = `<strong>Hole 18 approaching</strong> &mdash; ${pressCount} press${pressCount > 1 ? 'es' : ''} at risk.<br>New back press: win 18 = double, lose 18 = erased, tie 18 pays if they won or tied the back. Carried front press: lose the back = dead; win 18 = double, else pay.`;
+      banner.innerHTML = `<strong>Hole 18 approaching</strong> &mdash; ${pressCount} press${pressCount > 1 ? 'es' : ''} at risk.<br>New back press: win 18 = double if the back was already decided (2UP or more) entering 18, else face value; lose 18 = erased; tie 18 pays if they won or tied the back. Carried front press: lose the back = dead; win 18 = double, else pay.`;
       return;
     }
   }
@@ -1657,7 +1662,7 @@ function renderQRCode(text, container, size) {
 const WORKER_URL = 'https://waialae-wheel-feedback.defensebuilders.workers.dev';
 const SITE_URL = 'https://wheel.defensebuilders.com';
 // Settlement rules the running app applies. Change it whenever settlement rules change.
-const RULES_VERSION = '2026-12-12';
+const RULES_VERSION = '2026-12-22';
 const SYNC_DEBOUNCE_MS = 10000;
 const SYNC_RETRY_MS = 30000;
 const VIEWER_POLL_MS = 10000;

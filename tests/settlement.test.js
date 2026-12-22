@@ -2,7 +2,10 @@
 // Run: node tests/settlement.test.js
 
 function qualifyPress(mainFromWinner, closeFromWinner, stake) {
-  if (closeFromWinner > 0) return 2 * stake;
+  if (closeFromWinner > 0) {
+    const decided = Math.abs(mainFromWinner - closeFromWinner) >= 2;
+    return decided ? 2 * stake : stake;
+  }
   if (closeFromWinner === 0 && mainFromWinner >= 0) return stake;
   return 0;
 }
@@ -67,13 +70,16 @@ const stake = 10;
 // Qualification table from press winner's perspective
 eq('qualify win+lose close', qualifyPress(1, -1, stake), 0);
 eq('qualify win+tie close', qualifyPress(1, 0, stake), 10);
-eq('qualify win+win close', qualifyPress(1, 1, stake), 20);
+eq('qualify win+win close, main AS entering', qualifyPress(1, 1, stake), 10);
 eq('qualify tie+lose close', qualifyPress(0, -1, stake), 0);
 eq('qualify tie+tie close', qualifyPress(0, 0, stake), 10);
-eq('qualify tie+win close', qualifyPress(0, 1, stake), 20);
+eq('qualify tie+win close, main 1DN entering', qualifyPress(0, 1, stake), 10);
 eq('qualify lose+lose close', qualifyPress(-1, -1, stake), 0);
 eq('qualify lose+tie close', qualifyPress(-1, 0, stake), 0);
-eq('qualify lose+win close (rescue)', qualifyPress(-1, 1, stake), 20);
+eq('qualify lose+win close, main 2DN entering (rescue)', qualifyPress(-1, 1, stake), 20);
+eq('qualify main 1UP entering, win close', qualifyPress(2, 1, stake), 10);
+eq('qualify main 2UP entering, win close', qualifyPress(3, 1, stake), 20);
+eq('qualify main 3DN entering, win close', qualifyPress(-2, 1, stake), 20);
 
 // Dec 11 2026 aggregate (section 4)
 {
@@ -85,10 +91,10 @@ eq('qualify lose+win close (rescue)', qualifyPress(-1, 1, stake), 20);
   eq('dec11 agg fp1 push', r.carried[0], 0);
   eq('dec11 agg fp2 lost 9 back tied', r.carried[1], -20);
   eq('dec11 agg back main', r.second, 0);
-  eq('dec11 agg bp1 won 18', r.neu[0], 20);
+  eq('dec11 agg bp1 won 18, back AS entering', r.neu[0], 10);
   eq('dec11 agg bp2 push', r.neu[1], 0);
   eq('dec11 agg overall', r.overall, 20);
-  eq('dec11 agg total', r.total, 30);
+  eq('dec11 agg total', r.total, 20);
 }
 
 // Dec 11 2026 low net
@@ -121,10 +127,26 @@ eq('qualify lose+win close (rescue)', qualifyPress(-1, 1, stake), 20);
   eq('earlier ln total', r.total, 50);
 }
 
-// Carried press: win back, win 18 → 4x
+// Carried press: front 1UP entering 9, win 9 → face; win back, win 18 → double
 {
   const r = settleFrontPress(2, 2, 1, 2, 1, stake);
+  eq('carried face then double', r.amount, 20);
+}
+
+// Carried press: front 2DN entering 9, win 9 → double; win back, win 18 → 4x
+{
+  const r = settleFrontPress(2, -1, 1, 2, 1, stake);
   eq('carried double double', r.amount, 40);
+}
+
+// Magoo's round, Dec 2026 aggregate back nine (A vs B).
+// Entering 18: back main AS, press 1 2DN, press 2 AS. Won 18: 1UP, 1DN, 1UP.
+// Back main undecided entering 18, so press 2 pays face value.
+{
+  const r = settleBackPress(1, 1, 1, stake);
+  eq('magoo bp2 face value, back AS entering 18', r.amount, 10);
+  eq('magoo bp2 state', r.state, 'paid at 18');
+  eq('magoo bp1 opponents lost 18', settleBackPress(-1, 1, 1, stake).amount, 0);
 }
 
 // Carried press: lose back → dead even if win 18
@@ -216,7 +238,7 @@ eq('erased press keeps state', settlementLineCopy({
     secondMain: back.main, h18: parseClose('W'),
     frontPresses: front.presses, backPresses: back.presses, stake
   });
-  eq('calculator spec example total', r.total, 30);
+  eq('calculator spec example total', r.total, 20);
 }
 
 if (failed) {
