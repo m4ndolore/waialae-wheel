@@ -33,6 +33,10 @@ function eq(name, got, want) {
 
 eval(extractFn('matchupsFor'));
 eval(extractFn('playerSignedAmounts'));
+eval(extractFn('nameInitials'));
+eval(extractFn('matchInitials'));
+eval(extractFn('matchTitle'));
+const MATCH_TITLE_MAX = 30;
 
 const names4 = ['Magoo', 'Ali', 'Gary', 'Sang'];
 const m4 = matchupsFor(4, names4, 0, 1);
@@ -63,6 +67,18 @@ eq('6-player ledger sums to zero', amounts.reduce((s, v) => s + v, 0), 0);
 const a4 = playerSignedAmounts([40], m4);
 eq('4-player team A both +match', [a4[0], a4[1]], [40, 40]);
 eq('4-player team B both -match', [a4[2], a4[3]], [-40, -40]);
+
+
+// Match titles: names when they fit, initials when they do not.
+{
+  const n6 = ['Magoo', 'Greg', 'James', 'Gerry', 'Ali', 'Sang'];
+  const t6 = matchupsFor(6, n6, 0, 1);
+  eq('title uses names', matchTitle(t6[0], n6), 'Magoo + Greg vs James + Gerry');
+  const long = ['Magoo', 'Gregory Smith', 'James', 'Gerry Watanabe', 'Ali', 'Sang'];
+  const tl = matchupsFor(6, long, 0, 1);
+  eq('long names fall back to initials', matchTitle(tl[0], long), 'MGS vs JGW');
+  eq('initials for pills', matchInitials(t6[2], n6), 'JG vs AS');
+}
 
 if (failed) {
   console.error('\n' + failed + ' failed');
