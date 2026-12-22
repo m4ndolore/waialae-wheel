@@ -12,7 +12,7 @@ Open `index.html` in a browser. No server, build step, or install required.
 
 ## Deployment
 
-Upload `index.html`, `styles.css`, and `app.js` to any static host (Netlify, Vercel, GitHub Pages).
+`./deploy.sh` deploys the site to Cloudflare Pages and the worker in `worker/` (round links and feedback). Deploy the worker first when its routes change. `GET /feedback` needs the `ADMIN_TOKEN` worker secret.
 
 ## Architecture
 
@@ -51,4 +51,5 @@ Three files, flat structure:
 - **Live score banner:** Current nine only (front on 1–9, back on 10–18). No overall rows. Standings as of the viewed hole, including after the nine has settled. Closing-hole 9/18 keep raw main and press standings visible.
 - **Traditional scorecard:** Scorecard in each tab header opens a read-only 18-hole grid (gross, gold dots, gross/net total) above the bottom nav. Landscape: players as rows, holes as columns. Portrait: holes as rows, players as columns. Dots and net use each player's full course handicap (`holeDots(hcp, SI)`), not the game's low-man relative strokes. No betting chrome. Does not change settlement.
 - **Settlement tab:** This round is the payout from entered scores. Each line shows standing after the name (`Front 2UP`, `Back AS`) and money on the right; AS shows `Push` instead of `settled`. Optional calculator is a collapsed scratch pad (`#quickCalc`); it does not read or write round state. Front/back standing lists (first token = main, rest = presses), hole 9/18 W/T/L, stake. Uses `settleGame`.
+- **Round links:** Each round has a random 8-character `id` (public link `/?round=<id>`) and a 32-character `editKey` that never leaves the scorekeeper's phone; the worker keeps only its SHA-256. Uploads send a snapshot of the round only (no saved groups or other rounds), debounced 10 s, immediately when the round becomes final. Share lives on the Score and Settle headers and on Past Rounds cards. Links open read-only on Settle. Opened links go to Shared with me. Round files and old whole-phone exports open read-only and never replace data; only Restore backup replaces it. Bump `RULES_VERSION` in `app.js` whenever settlement rules change. Design: `docs/plans/2026-12-21-round-links-design.md`. Run `node tests/sharing.test.js` and `node tests/worker.test.mjs` after sharing or worker changes.
 - **Source of truth:** `docs/Waialae_Master_Specification_v1.0.pdf`. Run `node tests/settlement.test.js` after settlement changes. Run `node tests/scorecard.test.js` after scorecard helper changes. Run `node tests/matchups.test.js` after pairing changes.
