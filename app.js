@@ -848,6 +848,7 @@ document.getElementById('importData').addEventListener('change', (e) => {
 });
 document.getElementById('resetRound').addEventListener('click', () => {
   if (confirm('Reset the entire round? All scores will be lost.')) {
+    closeShare();
     archiveCurrentRound();
     const saved = state.savedGroups;
     const archived = state.archivedRounds || [];
@@ -889,6 +890,7 @@ function renderHoleProgress() {
   container.innerHTML = html;
   container.querySelectorAll('.hole-dot').forEach(dot => {
     dot.addEventListener('click', () => {
+      if (viewerState) return;
       state.currentHole = +dot.dataset.hole;
       save(); renderScorecard();
     });
@@ -1092,10 +1094,12 @@ function renderResultsBanner() {
 
 // Hole navigation
 document.getElementById('holePrev').addEventListener('click', () => {
+  if (viewerState) return;
   state.currentHole = Math.max(1, state.currentHole - 1);
   save(); renderScorecard();
 });
 document.getElementById('holeNext').addEventListener('click', () => {
+  if (viewerState) return;
   state.currentHole = Math.min(18, state.currentHole + 1);
   save(); renderScorecard();
 });
@@ -1716,7 +1720,7 @@ function roundFingerprint(snap) {
 
 // Drops what must never leave this phone.
 function publicSnapshot(entry) {
-  const { editKey, mine, ...rest } = entry;
+  const { editKey, mine, needsUpload, ...rest } = entry;
   return rest;
 }
 
@@ -1740,7 +1744,7 @@ function roundShareUrl(id, origin) {
 }
 
 function cleanText(value, max) {
-  return String(value ?? '').replace(/[<>"'`&\\]/g, '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
+  return String(value ?? '').replace(/[<>"`\\]/g, '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
 }
 
 // Rounds from links, files and other phones are untrusted: keep known fields, in range, without markup.
@@ -1763,7 +1767,7 @@ function sanitizeSnapshot(raw) {
   const rows = Array.isArray(r.scores) ? r.scores : [];
   const scores = Array.from({ length: 18 }, (_, h) => Array.from({ length: gameType }, (_, i) => {
     const row = Array.isArray(rows[h]) ? rows[h] : [];
-    return intIn(row[i], 1, 20, null);
+    return intIn(row[i], 0, 20, null);
   }));
   const wheelA = intIn(r.wheelA, 0, gameType - 1, 0);
   let wheelB = intIn(r.wheelB, 0, gameType - 1, 1);
@@ -1904,11 +1908,8 @@ function shareText(snap) {
 function ensureRoundFields(s) {
   if (!s.round || !s.round.id || !s.round.editKey) s.round = newRoundIdentity(new Date());
   s.sharedRounds = Array.isArray(s.sharedRounds) ? s.sharedRounds.map(sanitizeSnapshot) : [];
-  s.archivedRounds = (Array.isArray(s.archivedRounds) ? s.archivedRounds : []).map(entry => {
-    const m = migrateArchiveEntry(entry);
-    const clean = sanitizeSnapshot(m);
-    return { ...clean, id: clean.id, editKey: typeof m.editKey === 'string' ? m.editKey : null, mine: true };
-  });
+  // This phone's own rounds; renderers escape names, so nothing is stripped here.
+  s.archivedRounds = (Array.isArray(s.archivedRounds) ? s.archivedRounds : []).map(migrateArchiveEntry);
   delete s.liveCode;
 }
 
@@ -1996,7 +1997,9 @@ async function flushSync() {
   const fp = roundFingerprint(snap);
   if (fp === state.round.syncedFingerprint) { setSyncStatus('ok'); return 'ok'; }
   setSyncStatus('syncing');
-  const result = await uploadSnapshot(snap, state.round.editKey);
+  const round = state.round;
+  const result = await uploadSnapshot(snap, round.editKey);
+  if (state.round !== round) return result; // Reset or a new copy happened while uploading
   if (result === 'ok') {
     state.round.syncedFingerprint = fp;
     persistState();
@@ -2012,6 +2015,7 @@ const persistState = save;
 save = function() {
   persistState();
   if (!viewerState) scheduleSync();
+retryArchiveUploads();
 };
 
 document.addEventListener('visibilitychange', () => {
@@ -2019,6 +2023,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('online', () => {
   if (syncStatus === 'pending' || syncStatus === 'error') flushSync();
+  retryArchiveUploads();
 });
 
 // ── Share sheet ──
@@ -2088,14 +2093,15 @@ function renderShareSheet() {
   document.getElementById('shareStatus').textContent = id
     ? shareStatusText(status, snap)
     : 'This round has no link. Use Save file on its card to send it.';
-  document.getElementById('shareLink').textContent = url;
-  document.getElementById('shareNative').disabled = !id;
-  document.getElementById('shareCopy').disabled = !id;
+  const live = id && status !== 'empty';
+  document.getElementById('shareLink').textContent = live ? url : '';
+  document.getElementById('shareNative').disabled = !live;
+  document.getElementById('shareCopy').disabled = !live;
   const canCopy = status === 'conflict' && (isCurrent || shareTarget.entry?.mine);
   document.getElementById('shareAsCopy').classList.toggle('hidden', !canCopy);
   const qr = document.getElementById('shareQR');
-  if (id && qr.dataset.url !== url) { renderQRCode(url, qr, 132); qr.dataset.url = url; }
-  if (!id) { qr.innerHTML = ''; qr.dataset.url = ''; }
+  if (live && qr.dataset.url !== url) { renderQRCode(url, qr, 132); qr.dataset.url = url; }
+  if (!live) { qr.innerHTML = ''; qr.dataset.url = ''; }
 }
 
 document.getElementById('shareNative').addEventListener('click', () => {
@@ -2224,18 +2230,20 @@ async function fetchLegacyRound(code) {
 }
 
 async function pollViewer() {
-  if (!viewerSnap) return;
+  const polled = viewerSnap;
+  if (!polled) return;
   try {
     let next = null;
-    if (viewerSnap.legacyCode) {
-      const r = await fetchLegacyRound(viewerSnap.legacyCode);
+    if (polled.legacyCode) {
+      const r = await fetchLegacyRound(polled.legacyCode);
       if (r.status === 200) next = r.snap;
       else if (r.status === 404) throw Object.assign(new Error('gone'), { gone: true });
     } else {
-      const res = await fetch(`${WORKER_URL}/r/${viewerSnap.id}`);
+      const res = await fetch(`${WORKER_URL}/r/${polled.id}`);
       if (res.ok) next = sanitizeSnapshot(await res.json());
       else if (res.status === 404) throw Object.assign(new Error('gone'), { gone: true });
     }
+    if (viewerSnap !== polled) return; // exited or switched rounds while waiting
     if (!next) throw new Error('failed');
     viewerFailCount = 0;
     viewerSnap = next;
@@ -2245,6 +2253,7 @@ async function pollViewer() {
     if (next.final) clearInterval(viewerPollTimer);
     rerenderActiveTab();
   } catch (e) {
+    if (viewerSnap !== polled) return;
     viewerFailCount++;
     const banner = document.getElementById('viewerBanner');
     const text = document.getElementById('viewerBannerText');
@@ -2363,8 +2372,18 @@ async function openRoundFile(file) {
 function archiveCurrentRound() {
   if (!roundHasScores(state.scores, +state.gameType)) return;
   const snap = currentSnapshot();
-  state.archivedRounds.push({ ...snap, editKey: state.round.editKey, mine: true });
-  if (syncStatus !== 'conflict') uploadSnapshot(snap, state.round.editKey);
+  const entry = { ...snap, editKey: state.round.editKey, mine: true, needsUpload: syncStatus !== 'conflict' };
+  state.archivedRounds.push(entry);
+  retryArchiveUploads();
+}
+
+// Final uploads of past rounds that did not reach the server (offline at Reset).
+async function retryArchiveUploads() {
+  for (const entry of state.archivedRounds || []) {
+    if (!entry.needsUpload || !entry.id || !entry.editKey) continue;
+    const result = await uploadSnapshot(entry, entry.editKey);
+    if (result !== 'error') { entry.needsUpload = false; persistState(); }
+  }
 }
 
 function pastRoundCard(r, kind, index) {

@@ -96,7 +96,7 @@ const now = new Date(2026, 11, 20, 14, 31);
   eq('fingerprint ignores time and totals', roundFingerprint(later), roundFingerprint(snap));
   s.scores[1][0] = 3;
   eq('fingerprint sees score changes', roundFingerprint(buildRoundSnapshot(s, null, now)) === roundFingerprint(snap), false);
-  eq('public snapshot drops private fields', Object.keys(publicSnapshot({ a: 1, editKey: 'k', mine: true })), ['a']);
+  eq('public snapshot drops private fields', Object.keys(publicSnapshot({ a: 1, editKey: 'k', mine: true, needsUpload: true })), ['a']);
 }
 
 // links
@@ -182,12 +182,14 @@ const now = new Date(2026, 11, 20, 14, 31);
   const text = JSON.stringify(s);
   const strings = [];
   (function walk(v) { if (typeof v === 'string') strings.push(v); else if (v && typeof v === 'object') Object.values(v).forEach(walk); })(s);
-  eq('no markup characters survive', strings.some(x => /[<>"'`&]/.test(x)), false);
+  eq('no markup characters survive', strings.some(x => /[<>"`]/.test(x)), false);
+  eq('apostrophes and ampersands kept', sanitizeSnapshot({ players: [{ name: "O'Brien & Son" }] }).players[0].name, "O'Brien & Son");
   eq('unknown game type falls back to 4', s.gameType, 4);
   eq('players capped to game type', s.players.length, 4);
   eq('names cleaned and capped', [s.players[0].name, s.players[1].name.length, s.players[2].name], ['Magscriptoo', 24, 'Player 3']);
   eq('handicaps are numbers in range', s.players.map(p => p.hcp), [7, 54, 0, 12]);
   eq('18 holes, numeric scores only', [s.scores.length, s.scores[0]], [18, [4, null, null, 5]]);
+  eq('a numpad zero survives', sanitizeSnapshot({ scores: [[0, 4, 4, 4]] }).scores[0][0], 0);
   eq('wheel players in range', [s.wheelA, s.wheelB], [0, 1]);
   eq('stake and press limit sane', [s.baseBet, s.maxPresses], [10, 0]);
   eq('bad date dropped', s.date, '');
