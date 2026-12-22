@@ -31,10 +31,10 @@
     <div class="tab-content">
       <!-- Join Round -->
       <div class="card join-round-card" id="joinRoundCard">
-        <div class="card-label">Join a Round</div>
+        <div class="card-label">Open a Round</div>
         <div class="join-row">
-          <input class="join-input" type="text" id="joinCode" placeholder="Enter round code" autocapitalize="characters" autocomplete="off" autocorrect="off">
-          <button class="join-btn" id="joinBtn">Join</button>
+          <input class="join-input" type="text" id="joinCode" placeholder="Paste a round link" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false">
+          <button class="join-btn" id="joinBtn">Open</button>
         </div>
         <div class="join-status" id="joinStatus"></div>
       </div>
@@ -89,22 +89,25 @@
 
       <button class="btn-start" id="startRound">Start Round</button>
 
-      <!-- Go Live -->
-      <div class="card" id="goLiveCard">
-        <div class="card-label">Share Round</div>
-        <div id="goLiveContent"></div>
-      </div>
-
       <!-- Past Rounds -->
       <div id="pastRoundsSection"></div>
 
-      <div class="backup-row">
-        <button class="btn-backup" id="exportData">Export Backup</button>
-        <label class="btn-backup btn-import-label">
-          Import Backup
-          <input type="file" accept=".json" id="importData" hidden>
+      <details class="backup-section">
+        <summary>Backup and files</summary>
+        <label class="btn-backup btn-import-label btn-open-file">
+          Open round file
+          <input type="file" accept=".json,application/json" id="openRoundFile" hidden>
         </label>
-      </div>
+        <p class="backup-hint">Opens a round someone sent you, read-only. Your rounds stay as they are.</p>
+        <div class="backup-row">
+          <button class="btn-backup" id="exportData">Save backup</button>
+          <label class="btn-backup btn-import-label">
+            Restore backup
+            <input type="file" accept=".json,application/json" id="importData" hidden>
+          </label>
+        </div>
+        <p class="backup-hint">A backup holds every round and setting on this phone. Restoring replaces them.</p>
+      </details>
 
       <button class="btn-reset" id="resetRound">Reset Round</button>
     </div>
@@ -114,6 +117,7 @@
   <div class="tab-view hidden" id="tab-scorecard">
     <div class="hole-header">
       <div class="hole-header-top">
+        <button type="button" class="header-text-btn open-share">Share</button>
         <button type="button" class="header-text-btn open-scorecard">Scorecard</button>
       </div>
       <div class="hole-progress" id="holeProgress"></div>
@@ -171,7 +175,10 @@
       <div class="header-titles">
         <h1>Settlement</h1>
       </div>
-      <button type="button" class="header-text-btn open-scorecard">Scorecard</button>
+      <div class="header-actions">
+        <button type="button" class="header-text-btn open-share">Share</button>
+        <button type="button" class="header-text-btn open-scorecard">Scorecard</button>
+      </div>
     </header>
     <div class="tab-content">
       <div class="round-settle">
@@ -258,8 +265,28 @@
       <button class="pill" data-value="comment">Comment</button>
     </div>
     <textarea class="feedback-textarea" id="feedbackMessage" placeholder="What's on your mind?" rows="4"></textarea>
+    <label class="feedback-attach" id="feedbackAttachRow">
+      <input type="checkbox" id="feedbackAttach" checked>
+      Attach this round so its scores can be replayed
+    </label>
     <button class="feedback-submit" id="feedbackSubmit">Send</button>
     <div class="feedback-status" id="feedbackStatus"></div>
+  </div>
+
+  <!-- Share Round -->
+  <div class="feedback-backdrop feedback-hidden" id="shareBackdrop"></div>
+  <div class="feedback-panel share-panel feedback-hidden" id="sharePanel" inert aria-hidden="true" role="dialog" aria-labelledby="shareTitle">
+    <div class="feedback-title" id="shareTitle">Share Round</div>
+    <div class="share-round-title" id="shareRoundTitle"></div>
+    <div class="share-status" id="shareStatus"></div>
+    <div class="share-link" id="shareLink"></div>
+    <div class="share-actions">
+      <button type="button" class="share-action-btn share-primary" id="shareNative">Share link</button>
+      <button type="button" class="share-action-btn" id="shareCopy">Copy link</button>
+    </div>
+    <button type="button" class="share-action-btn share-as-copy hidden" id="shareAsCopy">Share as a copy</button>
+    <div class="share-qr" id="shareQR"></div>
+    <button type="button" class="share-close" id="shareClose">Done</button>
   </div>
 
   <!-- Bottom Nav -->

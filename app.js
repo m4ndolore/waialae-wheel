@@ -61,6 +61,7 @@ function ensureRoster() {
   });
 }
 ensureRoster();
+ensureRoundFields(state);
 
 function syncViewportHeight() {
   document.documentElement.style.setProperty('--app-height', `${window.innerHeight}px`);
@@ -123,6 +124,7 @@ function save() {
       if (!state.pressRules) state.pressRules = structuredClone(defaultState.pressRules);
       if (state.scorecardOpen === undefined) state.scorecardOpen = false;
       ensureRoster();
+      ensureRoundFields(state);
       switchTab(state.activeTab);
     }
   }
@@ -133,25 +135,30 @@ function exportState() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `waialae-wheel-${new Date().toISOString().slice(0,10)}.json`;
+  a.download = `waialae-backup-${new Date().toISOString().slice(0,10)}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
 
+// Replaces everything on this phone. A round file opens read-only instead.
 function importState(file) {
   const reader = new FileReader();
   reader.onload = (e) => {
     try {
       const imported = JSON.parse(e.target.result);
-      if (imported.players && imported.scores) {
-        state = imported;
-        if (!state.activeTab) state.activeTab = 'setup';
-        if (!state.savedGroups) state.savedGroups = [];
-        if (state.scorecardOpen === undefined) state.scorecardOpen = false;
-        ensureRoster();
-        save();
-        switchTab(state.activeTab);
-      }
+      const found = roundFromFile(imported);
+      if (found?.kind === 'round') { openRoundFile(file); return; }
+      if (found?.kind !== 'backup') { alert('That file is not a backup.'); return; }
+      if (!confirm('Replace every round and setting on this phone with this backup?')) return;
+      state = imported;
+      state.players.forEach((p, i) => { p.name = cleanText(p.name, 24) || `Player ${i + 1}`; });
+      if (!state.activeTab) state.activeTab = 'setup';
+      if (!state.savedGroups) state.savedGroups = [];
+      if (state.scorecardOpen === undefined) state.scorecardOpen = false;
+      ensureRoster();
+      ensureRoundFields(state);
+      save();
+      switchTab(state.activeTab);
     } catch (_) { alert('Invalid backup file.'); }
   };
   reader.readAsText(file);
@@ -644,7 +651,6 @@ function renderSetup() {
   renderPlayerCards();
   renderBetStepper();
   renderPressLimit();
-  renderGoLive();
   renderPastRounds();
 }
 
@@ -838,15 +844,23 @@ document.getElementById('startRound').addEventListener('click', () => {
 document.getElementById('exportData').addEventListener('click', exportState);
 document.getElementById('importData').addEventListener('change', (e) => {
   if (e.target.files[0]) importState(e.target.files[0]);
+  e.target.value = '';
 });
 document.getElementById('resetRound').addEventListener('click', () => {
   if (confirm('Reset the entire round? All scores will be lost.')) {
+    closeShare();
     archiveCurrentRound();
     const saved = state.savedGroups;
     const archived = state.archivedRounds || [];
+    const shared = state.sharedRounds || [];
     state = structuredClone(defaultState);
     state.savedGroups = saved;
     state.archivedRounds = archived;
+    state.sharedRounds = shared;
+    ensureRoundFields(state);
+    clearTimeout(syncTimer);
+    syncStatus = 'idle';
+    renderShareIndicators();
     hideScorecardUI();
     save(); switchTab('setup');
   }
@@ -876,6 +890,7 @@ function renderHoleProgress() {
   container.innerHTML = html;
   container.querySelectorAll('.hole-dot').forEach(dot => {
     dot.addEventListener('click', () => {
+      if (viewerState) return;
       state.currentHole = +dot.dataset.hole;
       save(); renderScorecard();
     });
@@ -1079,10 +1094,12 @@ function renderResultsBanner() {
 
 // Hole navigation
 document.getElementById('holePrev').addEventListener('click', () => {
+  if (viewerState) return;
   state.currentHole = Math.max(1, state.currentHole - 1);
   save(); renderScorecard();
 });
 document.getElementById('holeNext').addEventListener('click', () => {
+  if (viewerState) return;
   state.currentHole = Math.min(18, state.currentHole + 1);
   save(); renderScorecard();
 });
@@ -1633,315 +1650,839 @@ function renderQRCode(text, container, size) {
   img.src = `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(text)}&bgcolor=faf7f2&color=1a3a2a&margin=0`;
 }
 
-// ── Round Sharing (Go Live) ──────────────────────────────────────
+// ── Round Links ──────────────────────────────────────────────────
+// Each round has a random public id (the link) and an edit key that stays on the
+// scorekeeper's phone. Design: docs/plans/2026-12-21-round-links-design.md
 
-const ROUND_API = 'https://waialae-wheel-feedback.defensebuilders.workers.dev/round';
+const WORKER_URL = 'https://waialae-wheel-feedback.defensebuilders.workers.dev';
 const SITE_URL = 'https://wheel.defensebuilders.com';
+// Settlement rules the running app applies. Change it whenever settlement rules change.
+const RULES_VERSION = '2026-12-12';
+const SYNC_DEBOUNCE_MS = 10000;
+const SYNC_RETRY_MS = 30000;
+const VIEWER_POLL_MS = 10000;
+const SHARED_ROUNDS_MAX = 50;
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-if (state.liveCode === undefined) state.liveCode = null;
-if (!state.archivedRounds) state.archivedRounds = [];
-
-let syncDebounce = null;
-
-function suggestRoundCode() {
-  const nameIndex = +state.gameType === 5 ? +state.wheelA : 0;
-  const wheelName = pname(nameIndex).replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 8);
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${wheelName}-${mm}${dd}`;
+function randomToken(length) {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, b => alphabet[b & 31]).join('');
 }
 
-function pushRoundToServer() {
-  if (!state.liveCode) return;
-  clearTimeout(syncDebounce);
-  syncDebounce = setTimeout(async () => {
-    try {
-      await fetch(`${ROUND_API}/${state.liveCode}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(state),
-      });
-    } catch (_) {}
-  }, 3000);
+function newRoundIdentity(now) {
+  return { id: randomToken(8), editKey: randomToken(32), startedAt: now.toISOString() };
 }
 
-// Patch save() to also push when live
-const _origSave = save;
-save = function() {
-  const json = JSON.stringify(state);
-  localStorage.setItem('waialaeWheelTrackerV2', json);
-  saveToIDB(json);
-  if (state.liveCode && !viewerState) pushRoundToServer();
-};
+function localDateString(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
-function renderGoLive() {
-  const container = document.getElementById('goLiveContent');
-  if (!container) return;
+function roundHasScores(scores, n) {
+  return scores.some(row => (row || []).slice(0, n).some(v => v !== null && v !== undefined));
+}
 
-  if (state.liveCode) {
-    const url = `${SITE_URL}?r=${state.liveCode}`;
-    container.innerHTML = `
-      <div class="share-card">
-        <div><span class="share-live-dot"></span>Live</div>
-        <div class="share-code">${state.liveCode}</div>
-        <div class="share-qr" id="shareQR"></div>
-        <div class="share-actions">
-          <button class="share-action-btn" id="copyLinkBtn">Copy Link</button>
-          <button class="share-action-btn" id="shareLinkBtn">Share</button>
-        </div>
-        <button class="share-stop" id="stopSharingBtn">Stop sharing</button>
-      </div>`;
+function roundIsFinal(scores, n) {
+  return scores.length === 18 && scores.every(row => (row || []).slice(0, n).length === n &&
+    (row || []).slice(0, n).every(v => v !== null && v !== undefined));
+}
 
-    renderQRCode(url, document.getElementById('shareQR'), 180);
+// The round only: never saved groups, other rounds or screen state.
+function buildRoundSnapshot(s, totals, now) {
+  const n = +s.gameType;
+  const scores = s.scores.map(row => row.slice(0, n));
+  const started = s.round?.startedAt ? new Date(s.round.startedAt) : now;
+  return {
+    v: 1,
+    rulesVersion: RULES_VERSION,
+    id: s.round?.id || null,
+    date: localDateString(started),
+    startedAt: s.round?.startedAt || null,
+    updatedAt: now.toISOString(),
+    owner: s.players[0]?.name || 'Player 1',
+    gameType: n,
+    wheelA: +s.wheelA,
+    wheelB: +s.wheelB,
+    baseBet: s.baseBet,
+    maxPresses: s.maxPresses || 0,
+    players: s.players.slice(0, n).map(p => ({ name: p.name, hcp: p.hcp })),
+    scores,
+    final: roundIsFinal(scores, n),
+    totals: totals || null,
+  };
+}
 
-    document.getElementById('copyLinkBtn').addEventListener('click', () => {
-      navigator.clipboard.writeText(url).then(() => {
-        const btn = document.getElementById('copyLinkBtn');
-        btn.textContent = 'Copied!';
-        setTimeout(() => btn.textContent = 'Copy Link', 1500);
+// What changes the round's content; timestamps and computed totals are left out.
+function roundFingerprint(snap) {
+  const { updatedAt, totals, rulesVersion, ...rest } = snap;
+  return JSON.stringify(rest);
+}
+
+// Drops what must never leave this phone.
+function publicSnapshot(entry) {
+  const { editKey, mine, needsUpload, ...rest } = entry;
+  return rest;
+}
+
+function parseRoundInput(text) {
+  let candidate = String(text || '').trim();
+  if (!candidate) return null;
+  if (/^https?:\/\//i.test(candidate)) {
+    let url;
+    try { url = new URL(candidate); } catch (_) { return null; }
+    const legacy = url.searchParams.get('r');
+    candidate = url.searchParams.get('round') || '';
+    if (!candidate && legacy) return { kind: 'legacy', code: legacy.toUpperCase() };
+  }
+  if (/^[a-z2-7]{8}$/i.test(candidate)) return { kind: 'link', id: candidate.toLowerCase() };
+  if (/^[A-Za-z0-9_]+-[A-Za-z0-9_-]+$/.test(candidate)) return { kind: 'legacy', code: candidate.toUpperCase() };
+  return null;
+}
+
+function roundShareUrl(id, origin) {
+  return `${origin}/?round=${id}`;
+}
+
+function cleanText(value, max) {
+  return String(value ?? '').replace(/[<>"`\\]/g, '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
+}
+
+// Rounds from links, files and other phones are untrusted: keep known fields, in range, without markup.
+function sanitizeSnapshot(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const intIn = (v, lo, hi, dflt) => {
+    const n = typeof v === 'number' || (typeof v === 'string' && /^-?\d+$/.test(v.trim())) ? Number(v) : NaN;
+    return Number.isInteger(n) && n >= lo && n <= hi ? n : dflt;
+  };
+  const clamp = (v, lo, hi) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : 0; };
+  const iso = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(v) ? v : null);
+  const day = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+
+  const gameType = [4, 5, 6].includes(Number(r.gameType)) ? Number(r.gameType) : 4;
+  const srcPlayers = Array.isArray(r.players) ? r.players : [];
+  const players = Array.from({ length: gameType }, (_, i) => {
+    const p = srcPlayers[i] && typeof srcPlayers[i] === 'object' ? srcPlayers[i] : {};
+    return { name: cleanText(typeof p.name === 'string' ? p.name : '', 24) || `Player ${i + 1}`, hcp: clamp(p.hcp, 0, 54) };
+  });
+  const rows = Array.isArray(r.scores) ? r.scores : [];
+  const scores = Array.from({ length: 18 }, (_, h) => Array.from({ length: gameType }, (_, i) => {
+    const row = Array.isArray(rows[h]) ? rows[h] : [];
+    return intIn(row[i], 0, 20, null);
+  }));
+  const wheelA = intIn(r.wheelA, 0, gameType - 1, 0);
+  let wheelB = intIn(r.wheelB, 0, gameType - 1, 1);
+  if (wheelB === wheelA) wheelB = wheelA === 1 ? 0 : 1;
+  const totals = r.totals && typeof r.totals === 'object' ? {
+    grand: clamp(r.totals.grand, -1e9, 1e9),
+    matches: (Array.isArray(r.totals.matches) ? r.totals.matches : []).slice(0, 3).map(m => ({
+      label: cleanText(m?.label, 80), total: clamp(m?.total, -1e9, 1e9),
+    })),
+  } : null;
+  const out = {
+    v: 1,
+    rulesVersion: day(r.rulesVersion) || null,
+    id: typeof r.id === 'string' && /^[a-z2-7]{8}$/.test(r.id) ? r.id : null,
+    date: day(r.date),
+    startedAt: iso(r.startedAt),
+    updatedAt: iso(r.updatedAt),
+    owner: cleanText(r.owner, 24) || players[0].name,
+    gameType,
+    wheelA,
+    wheelB,
+    baseBet: intIn(r.baseBet, 1, 1000, 10),
+    maxPresses: intIn(r.maxPresses, 0, 10, 0),
+    players,
+    scores,
+    final: roundIsFinal(scores, gameType),
+    totals,
+  };
+  if (typeof r.legacyCode === 'string' && /^[A-Z0-9_-]{1,40}$/.test(r.legacyCode)) out.legacyCode = r.legacyCode;
+  return out;
+}
+
+// A read-only state the existing renderers can draw.
+function snapshotToViewerState(snap, defaults) {
+  const players = snap.players.map(p => ({ name: p.name, hcp: p.hcp }));
+  while (players.length < 6) players.push({ name: `Player ${players.length + 1}`, hcp: 18 });
+  const scores = Array.from({ length: 18 }, (_, h) => {
+    const row = (snap.scores[h] || []).slice();
+    while (row.length < 6) row.push(null);
+    return row;
+  });
+  let lastHole = 1;
+  scores.forEach((row, h) => { if (row.some(v => v !== null)) lastHole = h + 1; });
+  return {
+    ...structuredClone(defaults),
+    players,
+    scores,
+    gameType: snap.gameType,
+    wheelA: snap.wheelA,
+    wheelB: snap.wheelB,
+    baseBet: snap.baseBet,
+    maxPresses: snap.maxPresses || 0,
+    currentHole: lastHole,
+    activeTab: 'settlement',
+    savedGroups: [],
+    archivedRounds: [],
+    sharedRounds: [],
+    round: snap.id ? { id: snap.id } : null,
+  };
+}
+
+// Archive entries written before round links (Apr–Dec 2026) become snapshots without a link.
+function migrateArchiveEntry(r) {
+  if (r && r.v === 1) return r;
+  const n = +r.gameType;
+  const scores = r.scores.map(row => row.slice(0, n));
+  return {
+    v: 1,
+    rulesVersion: null,
+    id: null,
+    editKey: null,
+    mine: true,
+    date: r.date,
+    startedAt: null,
+    updatedAt: null,
+    owner: r.players[0]?.name || 'Player 1',
+    gameType: n,
+    wheelA: +r.wheelA,
+    wheelB: +r.wheelB,
+    baseBet: r.baseBet,
+    maxPresses: r.maxPresses || 0,
+    players: r.players.slice(0, n).map(p => ({ name: p.name, hcp: p.hcp })),
+    scores,
+    final: roundIsFinal(scores, n),
+    totals: r.summary || null,
+    legacyCode: r.code || null,
+  };
+}
+
+// A round file, a whole-phone backup, or neither.
+function roundFromFile(data) {
+  if (data && data.kind === 'waialae-round' && data.round && Array.isArray(data.round.scores)) {
+    return { kind: 'round', round: data.round };
+  }
+  if (data && Array.isArray(data.players) && Array.isArray(data.scores)) return { kind: 'backup' };
+  return null;
+}
+
+function formatRoundDate(isoDate) {
+  const [y, m, d] = String(isoDate || '').split('-').map(Number);
+  if (!y || !m || !d) return '';
+  return `${MONTHS[m - 1]} ${d}`;
+}
+
+function timeAgo(iso, now) {
+  const mins = Math.floor((now - new Date(iso)) / 60000);
+  if (!(mins >= 0)) return 'just now';
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} hr ago`;
+  return formatRoundDate(iso.slice(0, 10));
+}
+
+function viewerBannerText(snap, now, rulesVersion) {
+  const who = `${snap.owner || 'Shared'}'s round`;
+  let status;
+  if (snap.final) status = `Final · ${formatRoundDate(snap.date)}`;
+  else if (snap.updatedAt) status = `Live · updated ${timeAgo(snap.updatedAt, now)}`;
+  else status = formatRoundDate(snap.date);
+  const older = snap.rulesVersion && snap.rulesVersion !== rulesVersion ? ' · older rules' : '';
+  return `${who} · ${status}${older}`;
+}
+
+function shareText(snap) {
+  const names = snap.players.map(p => p.name).join(', ');
+  if (!snap.final) return `Waialae round, live: ${names}`;
+  const only = snap.totals?.matches?.length === 1 ? snap.totals.matches[0] : null;
+  if (!only) return `Waialae round, final: ${names}`;
+  const side = only.label.split(' vs ')[0];
+  if (only.total > 0) return `Waialae round, final: ${side} collect $${only.total}`;
+  if (only.total < 0) return `Waialae round, final: ${side} owe $${Math.abs(only.total)}`;
+  return `Waialae round, final: ${only.label} push`;
+}
+
+// ── Round links: this phone's round ──
+
+function ensureRoundFields(s) {
+  if (!s.round || !s.round.id || !s.round.editKey) s.round = newRoundIdentity(new Date());
+  s.sharedRounds = Array.isArray(s.sharedRounds) ? s.sharedRounds.map(sanitizeSnapshot) : [];
+  // This phone's own rounds; renderers escape names, so nothing is stripped here.
+  s.archivedRounds = (Array.isArray(s.archivedRounds) ? s.archivedRounds : []).map(migrateArchiveEntry);
+  delete s.liveCode;
+}
+
+function computeTotals(s) {
+  const saved = state;
+  state = s;
+  try {
+    let grand = 0;
+    const matches = [];
+    getMatchups().forEach((m, mi) => {
+      let total = 0;
+      ['lowNet', 'aggregate'].forEach(game => {
+        total += buildLines(game, mi).filter(l => l.final).reduce((sum, l) => sum + (l.final.amount || 0), 0);
       });
+      grand += total;
+      matches.push({ label: m.label, total });
     });
-
-    document.getElementById('shareLinkBtn').addEventListener('click', () => {
-      if (navigator.share) {
-        navigator.share({ title: 'Waialae Game', text: `Join my round: ${state.liveCode}`, url });
-      } else {
-        navigator.clipboard.writeText(url);
-      }
-    });
-
-    document.getElementById('stopSharingBtn').addEventListener('click', () => {
-      state.liveCode = null;
-      save(); renderGoLive();
-    });
-  } else {
-    const suggested = suggestRoundCode();
-    container.innerHTML = `
-      <div class="go-live-setup">
-        <div class="go-live-code-row">
-          <input class="go-live-code-input" type="text" id="liveCodeInput" value="${suggested}" autocapitalize="characters" autocomplete="off" autocorrect="off">
-          <button class="go-live-confirm" id="goLiveBtn">Go Live</button>
-        </div>
-      </div>`;
-
-    document.getElementById('goLiveBtn').addEventListener('click', async () => {
-      const code = document.getElementById('liveCodeInput').value.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-      if (!code) return;
-      state.liveCode = code;
-      save();
-      try {
-        await fetch(`${ROUND_API}/${code}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(state),
-        });
-      } catch (_) {}
-      renderGoLive();
-    });
+    return { grand, matches };
+  } catch (_) {
+    return null;
+  } finally {
+    state = saved;
   }
 }
 
-// ── Viewer Mode ──────────────────────────────────────────────────
+function currentSnapshot() {
+  return buildRoundSnapshot(state, computeTotals(state), new Date());
+}
+
+function shareOrigin() {
+  return /^https?:$/.test(location.protocol) ? location.origin : SITE_URL;
+}
 
 let viewerState = null;
-let viewerCode = null;
+let viewerSnap = null;
+let viewerSource = null;
 let viewerPollTimer = null;
 let viewerFailCount = 0;
 
-function enterViewerMode(code, data) {
-  viewerCode = code.toUpperCase();
-  viewerState = data;
+let syncTimer = null;
+let syncStatus = 'idle'; // idle | pending | syncing | ok | error | conflict
+
+async function uploadSnapshot(snap, editKey) {
+  try {
+    const res = await fetch(`${WORKER_URL}/r/${snap.id}`, {
+      method: 'PUT',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json', 'X-Edit-Key': editKey },
+      body: JSON.stringify(publicSnapshot(snap)),
+    });
+    if (res.status === 403) return 'conflict';
+    return res.ok ? 'ok' : 'error';
+  } catch (_) {
+    return 'error';
+  }
+}
+
+function setSyncStatus(next) {
+  syncStatus = next;
+  renderShareIndicators();
+  if (shareTarget?.kind === 'current') renderShareSheet();
+}
+
+function renderShareIndicators() {
+  const unsynced = !viewerState && ['pending', 'syncing', 'error', 'conflict'].includes(syncStatus);
+  document.querySelectorAll('.open-share').forEach(b => b.classList.toggle('needs-sync', unsynced));
+}
+
+function scheduleSync() {
+  if (syncStatus === 'conflict') return;
+  if (!roundHasScores(state.scores, +state.gameType)) return;
+  const fp = roundFingerprint(buildRoundSnapshot(state, null, new Date()));
+  if (fp === state.round.syncedFingerprint) return;
+  clearTimeout(syncTimer);
+  const finishing = roundIsFinal(state.scores, +state.gameType);
+  syncTimer = setTimeout(flushSync, finishing ? 0 : SYNC_DEBOUNCE_MS);
+  if (syncStatus !== 'syncing') setSyncStatus('pending');
+}
+
+async function flushSync() {
+  clearTimeout(syncTimer);
+  if (syncStatus === 'conflict') return 'conflict';
+  if (!roundHasScores(state.scores, +state.gameType)) return 'empty';
+  const snap = currentSnapshot();
+  const fp = roundFingerprint(snap);
+  if (fp === state.round.syncedFingerprint) { setSyncStatus('ok'); return 'ok'; }
+  setSyncStatus('syncing');
+  const round = state.round;
+  const result = await uploadSnapshot(snap, round.editKey);
+  if (state.round !== round) return result; // Reset or a new copy happened while uploading
+  if (result === 'ok') {
+    state.round.syncedFingerprint = fp;
+    persistState();
+  } else if (result === 'error') {
+    syncTimer = setTimeout(flushSync, SYNC_RETRY_MS);
+  }
+  setSyncStatus(result);
+  return result;
+}
+
+// Every save may change the round; only content changes reach the server.
+const persistState = save;
+save = function() {
+  persistState();
+  if (!viewerState) scheduleSync();
+retryArchiveUploads();
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && syncStatus === 'pending') flushSync();
+});
+window.addEventListener('online', () => {
+  if (syncStatus === 'pending' || syncStatus === 'error') flushSync();
+  retryArchiveUploads();
+});
+
+// ── Share sheet ──
+
+let shareTarget = null; // { kind: 'current' | 'archive' | 'viewer', entry?, status? }
+
+function shareTargetSnapshot() {
+  if (!shareTarget) return null;
+  if (shareTarget.kind === 'current') return currentSnapshot();
+  return shareTarget.entry;
+}
+
+async function openShare(target) {
+  shareTarget = target;
+  const panel = document.getElementById('sharePanel');
+  panel.classList.remove('feedback-hidden');
+  panel.removeAttribute('inert');
+  panel.setAttribute('aria-hidden', 'false');
+  document.getElementById('shareBackdrop').classList.remove('feedback-hidden');
+  document.body.classList.add('feedback-open');
+  renderShareSheet();
+
+  if (target.kind === 'current') {
+    await flushSync();
+  } else if (target.kind === 'archive' && target.entry.mine) {
+    if (!target.entry.id || !target.entry.editKey) {
+      Object.assign(target.entry, newRoundIdentity(new Date()), { startedAt: target.entry.startedAt });
+      persistState();
+    }
+    target.status = 'syncing';
+    renderShareSheet();
+    target.status = await uploadSnapshot(target.entry, target.entry.editKey);
+  }
+  renderShareSheet();
+}
+
+function closeShare() {
+  shareTarget = null;
+  const panel = document.getElementById('sharePanel');
+  panel.classList.add('feedback-hidden');
+  panel.setAttribute('inert', '');
+  panel.setAttribute('aria-hidden', 'true');
+  document.getElementById('shareBackdrop').classList.add('feedback-hidden');
+  document.body.classList.remove('feedback-open');
+}
+
+function shareStatusText(status, snap) {
+  if (status === 'syncing' || status === 'pending') return 'Uploading…';
+  if (status === 'error') return 'Not synced yet. The link updates once this phone is online.';
+  if (status === 'conflict') return 'This round is owned by another phone. Share a copy to get your own link.';
+  if (status === 'empty') return 'Enter a score and the link goes live.';
+  return snap.final ? 'Final. Everyone with the link sees the payout.' : 'Live. The link updates as scores go in.';
+}
+
+function renderShareSheet() {
+  if (!shareTarget) return;
+  const snap = shareTargetSnapshot();
+  const isCurrent = shareTarget.kind === 'current';
+  const status = isCurrent
+    ? (roundHasScores(state.scores, +state.gameType) ? syncStatus : 'empty')
+    : (shareTarget.status || 'ok');
+  const id = snap.id;
+  const url = id ? roundShareUrl(id, shareOrigin()) : '';
+
+  document.getElementById('shareRoundTitle').textContent =
+    `${formatRoundDate(snap.date)} · ${snap.players.map(p => p.name).join(', ')}`;
+  document.getElementById('shareStatus').textContent = id
+    ? shareStatusText(status, snap)
+    : 'This round has no link. Use Save file on its card to send it.';
+  const live = id && status !== 'empty';
+  document.getElementById('shareLink').textContent = live ? url : '';
+  document.getElementById('shareNative').disabled = !live;
+  document.getElementById('shareCopy').disabled = !live;
+  const canCopy = status === 'conflict' && (isCurrent || shareTarget.entry?.mine);
+  document.getElementById('shareAsCopy').classList.toggle('hidden', !canCopy);
+  const qr = document.getElementById('shareQR');
+  if (live && qr.dataset.url !== url) { renderQRCode(url, qr, 132); qr.dataset.url = url; }
+  if (!live) { qr.innerHTML = ''; qr.dataset.url = ''; }
+}
+
+document.getElementById('shareNative').addEventListener('click', () => {
+  const snap = shareTargetSnapshot();
+  if (!snap?.id) return;
+  const url = roundShareUrl(snap.id, shareOrigin());
+  if (navigator.share) {
+    navigator.share({ title: 'Waialae round', text: shareText(snap), url }).catch(() => {});
+  } else {
+    copyShareLink(url);
+  }
+});
+
+function copyShareLink(url) {
+  const btn = document.getElementById('shareCopy');
+  navigator.clipboard?.writeText(url).then(() => {
+    btn.textContent = 'Copied';
+    setTimeout(() => { btn.textContent = 'Copy link'; }, 1500);
+  });
+}
+
+document.getElementById('shareCopy').addEventListener('click', () => {
+  const snap = shareTargetSnapshot();
+  if (snap?.id) copyShareLink(roundShareUrl(snap.id, shareOrigin()));
+});
+
+document.getElementById('shareAsCopy').addEventListener('click', async () => {
+  if (!shareTarget) return;
+  if (shareTarget.kind === 'current') {
+    state.round = { ...newRoundIdentity(new Date()), startedAt: state.round.startedAt };
+    persistState();
+    syncStatus = 'idle';
+    await flushSync();
+  } else {
+    Object.assign(shareTarget.entry, newRoundIdentity(new Date()), { startedAt: shareTarget.entry.startedAt });
+    persistState();
+    shareTarget.status = 'syncing';
+    renderShareSheet();
+    shareTarget.status = await uploadSnapshot(shareTarget.entry, shareTarget.entry.editKey);
+  }
+  renderShareSheet();
+  if (state.activeTab === 'setup') renderPastRounds();
+});
+
+document.getElementById('shareClose').addEventListener('click', closeShare);
+document.getElementById('shareBackdrop').addEventListener('click', closeShare);
+
+document.querySelectorAll('.open-share').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (viewerSnap) openShare({ kind: 'viewer', entry: viewerSnap });
+    else openShare({ kind: 'current' });
+  });
+});
+
+// ── Viewer: someone else's round, a past round, or a round file ──
+
+function isMyRoundId(id) {
+  if (!id) return false;
+  return state.round?.id === id || (state.archivedRounds || []).some(r => r.id === id);
+}
+
+function rememberSharedRound(snap) {
+  if (isMyRoundId(snap.id)) return;
+  const list = (state.sharedRounds || []).filter(r => !(snap.id && r.id === snap.id));
+  list.unshift(publicSnapshot(snap));
+  state.sharedRounds = list.slice(0, SHARED_ROUNDS_MAX);
+  persistState();
+}
+
+function updateViewerBanner() {
+  if (!viewerSnap) return;
+  const banner = document.getElementById('viewerBanner');
+  banner.classList.remove('stale', 'offline');
+  document.getElementById('viewerBannerText').textContent = viewerBannerText(viewerSnap, new Date(), RULES_VERSION);
+}
+
+function enterRoundViewer(snap, source) {
+  viewerSnap = snap;
+  viewerSource = source;
+  viewerState = snapshotToViewerState(snap, defaultState);
   viewerFailCount = 0;
   document.body.classList.add('viewer-mode');
-  const banner = document.getElementById('viewerBanner');
-  banner.classList.remove('hidden', 'stale', 'offline');
-  document.getElementById('viewerBannerText').textContent = `Viewing ${viewerCode} \u00b7 Live`;
+  document.getElementById('viewerBanner').classList.remove('hidden');
+  updateViewerBanner();
   clearInterval(viewerPollTimer);
-  viewerPollTimer = setInterval(pollViewer, 10000);
-  switchTab('matches');
+  if ((source === 'link' || source === 'legacy') && !snap.final) {
+    viewerPollTimer = setInterval(pollViewer, VIEWER_POLL_MS);
+  }
+  renderShareIndicators();
+  switchTab('settlement');
 }
 
 function exitViewerMode() {
   viewerState = null;
-  viewerCode = null;
+  viewerSnap = null;
+  viewerSource = null;
   clearInterval(viewerPollTimer);
   document.body.classList.remove('viewer-mode');
   document.getElementById('viewerBanner').classList.add('hidden');
-  if (window.history.replaceState) {
-    window.history.replaceState({}, '', window.location.pathname);
-  }
+  if (window.history.replaceState) window.history.replaceState({}, '', window.location.pathname);
+  renderShareIndicators();
   switchTab('setup');
 }
 
+function rerenderActiveTab() {
+  const tab = document.querySelector('.nav-tab.active')?.dataset.tab;
+  if (tab === 'matches') renderMatches();
+  else if (tab === 'detail') renderDetail();
+  else if (tab === 'settlement') renderSettlement();
+  else if (tab === 'scorecard') renderScorecard();
+  if (state.scorecardOpen) renderTraditionalScorecard();
+}
+
+// A whole app state (old Go Live upload or a backup file) as a link-less snapshot.
+function snapshotFromFullState(data) {
+  const base = { ...structuredClone(defaultState), ...data, round: data.round?.startedAt ? { startedAt: data.round.startedAt } : null };
+  const plain = buildRoundSnapshot(base, null, new Date());
+  return { ...plain, totals: computeTotals(snapshotToViewerState(plain, defaultState)), updatedAt: null };
+}
+
+async function fetchLegacyRound(code) {
+  const res = await fetch(`${WORKER_URL}/round/${encodeURIComponent(code)}`);
+  if (!res.ok) return { status: res.status };
+  const snap = sanitizeSnapshot({ ...snapshotFromFullState(await res.json()), legacyCode: code });
+  return { status: 200, snap };
+}
+
 async function pollViewer() {
-  if (!viewerCode) return;
+  const polled = viewerSnap;
+  if (!polled) return;
   try {
-    const res = await fetch(`${ROUND_API}/${viewerCode}`);
-    if (res.ok) {
-      viewerState = await res.json();
-      viewerFailCount = 0;
-      const banner = document.getElementById('viewerBanner');
-      banner.classList.remove('stale', 'offline');
-      document.getElementById('viewerBannerText').textContent = `Viewing ${viewerCode} \u00b7 Live`;
-      banner.style.transition = 'none';
-      banner.style.opacity = '0.7';
-      setTimeout(() => { banner.style.transition = 'opacity 0.3s'; banner.style.opacity = '1'; }, 50);
-      const tab = document.querySelector('.nav-tab.active')?.dataset.tab;
-      if (tab === 'matches') renderMatches();
-      else if (tab === 'detail') renderDetail();
-      else if (tab === 'settlement') renderSettlement();
-      else if (tab === 'scorecard') renderScorecard();
-      if (state.scorecardOpen) renderTraditionalScorecard();
-    } else if (res.status === 404) {
-      viewerFailCount = 99;
-      document.getElementById('viewerBanner').classList.add('offline');
-      document.getElementById('viewerBannerText').textContent = `${viewerCode} \u00b7 Round no longer available`;
+    let next = null;
+    if (polled.legacyCode) {
+      const r = await fetchLegacyRound(polled.legacyCode);
+      if (r.status === 200) next = r.snap;
+      else if (r.status === 404) throw Object.assign(new Error('gone'), { gone: true });
+    } else {
+      const res = await fetch(`${WORKER_URL}/r/${polled.id}`);
+      if (res.ok) next = sanitizeSnapshot(await res.json());
+      else if (res.status === 404) throw Object.assign(new Error('gone'), { gone: true });
     }
-  } catch (_) {
+    if (viewerSnap !== polled) return; // exited or switched rounds while waiting
+    if (!next) throw new Error('failed');
+    viewerFailCount = 0;
+    viewerSnap = next;
+    viewerState = snapshotToViewerState(next, defaultState);
+    if (next.id) rememberSharedRound(next);
+    updateViewerBanner();
+    if (next.final) clearInterval(viewerPollTimer);
+    rerenderActiveTab();
+  } catch (e) {
+    if (viewerSnap !== polled) return;
     viewerFailCount++;
-    if (viewerFailCount >= 3) {
-      document.getElementById('viewerBanner').classList.add('stale');
-      document.getElementById('viewerBannerText').textContent = `Viewing ${viewerCode} \u00b7 Connection lost`;
+    const banner = document.getElementById('viewerBanner');
+    const text = document.getElementById('viewerBannerText');
+    if (e.gone) {
+      clearInterval(viewerPollTimer);
+      banner.classList.add('offline');
+      text.textContent = `${viewerSnap.owner}'s round · no longer available`;
+    } else if (viewerFailCount >= 3) {
+      banner.classList.add('stale');
+      text.textContent = `${viewerBannerText(viewerSnap, new Date(), RULES_VERSION)} · connection lost`;
     }
   }
+}
+
+function showOpenStatus(message, isError) {
+  const status = document.getElementById('joinStatus');
+  status.textContent = message;
+  status.className = `join-status${isError ? ' error' : ''}`;
+}
+
+async function openRoundLink(id, opts = {}) {
+  if (state.round?.id === id) { switchTab('settlement'); return true; }
+  const mineEntry = (state.archivedRounds || []).find(r => r.id === id);
+  if (mineEntry) { enterRoundViewer(mineEntry, 'archive'); return true; }
+  const cached = (state.sharedRounds || []).find(r => r.id === id);
+  let message = 'Connection failed. Try again.';
+  try {
+    const res = await fetch(`${WORKER_URL}/r/${id}`);
+    if (res.ok) {
+      const snap = sanitizeSnapshot(await res.json());
+      rememberSharedRound(snap);
+      enterRoundViewer(snap, 'link');
+      return true;
+    }
+    message = res.status === 404
+      ? "This round isn't available. Ask the scorekeeper to share it again."
+      : 'Could not load the round. Try again.';
+  } catch (_) {}
+  if (cached) { enterRoundViewer(cached, 'cache'); return true; }
+  if (opts.fromUrl) switchTab('setup');
+  showOpenStatus(message, true);
+  return false;
+}
+
+async function openLegacyCode(code, opts = {}) {
+  try {
+    const r = await fetchLegacyRound(code);
+    if (r.status === 200) { enterRoundViewer(r.snap, 'legacy'); return true; }
+    if (opts.fromUrl) switchTab('setup');
+    showOpenStatus(r.status === 404 ? 'Round not found. Old codes expire after 7 days.' : 'Could not load the round. Try again.', true);
+  } catch (_) {
+    if (opts.fromUrl) switchTab('setup');
+    showOpenStatus('Connection failed. Try again.', true);
+  }
+  return false;
 }
 
 document.getElementById('viewerExit').addEventListener('click', exitViewerMode);
 
 document.getElementById('joinBtn').addEventListener('click', async () => {
-  const code = document.getElementById('joinCode').value.trim().toUpperCase();
-  const status = document.getElementById('joinStatus');
-  if (!code) return;
-  status.textContent = 'Loading...';
-  status.className = 'join-status';
-  try {
-    const res = await fetch(`${ROUND_API}/${code}`);
-    if (res.ok) {
-      status.textContent = '';
-      enterViewerMode(code, await res.json());
-    } else {
-      status.textContent = 'Round not found. Check the code.';
-      status.className = 'join-status error';
-    }
-  } catch (_) {
-    status.textContent = 'Connection failed. Try again.';
-    status.className = 'join-status error';
-  }
+  const parsed = parseRoundInput(document.getElementById('joinCode').value);
+  if (!parsed) { showOpenStatus("That doesn't look like a round link.", true); return; }
+  showOpenStatus('Loading…', false);
+  const ok = parsed.kind === 'link' ? await openRoundLink(parsed.id) : await openLegacyCode(parsed.code);
+  if (ok) { showOpenStatus('', false); document.getElementById('joinCode').value = ''; }
 });
 
-// Viewer-mode renderer wrappers — swap state temporarily
+// ── Round files ──
+
+function downloadJson(obj, filename) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function saveRoundFile(entry) {
+  const owner = String(entry.owner || 'round').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'round';
+  downloadJson({ kind: 'waialae-round', v: 1, round: publicSnapshot(entry) }, `waialae-round-${entry.date}-${owner}.json`);
+}
+
+function readJsonFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = e => { try { resolve(JSON.parse(e.target.result)); } catch (err) { reject(err); } };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(file);
+  });
+}
+
+// Opens a round file or a whole-phone backup read-only. Never replaces this phone's data.
+async function openRoundFile(file) {
+  let data;
+  try { data = await readJsonFile(file); } catch (_) { alert('That file is not a round or a backup.'); return; }
+  const found = roundFromFile(data);
+  if (!found) { alert('That file is not a round or a backup.'); return; }
+  let snap;
+  if (found.kind === 'round') {
+    snap = found.round;
+  } else {
+    snap = snapshotFromFullState(data);
+    snap.id = data.round?.id || null;
+    // Backups made before round links carry no start date; the file's date is the best guess.
+    if (!data.round?.startedAt && file.lastModified) snap.date = localDateString(new Date(file.lastModified));
+  }
+  snap = sanitizeSnapshot(snap);
+  rememberSharedRound(snap);
+  enterRoundViewer(snap, 'file');
+}
+
+// ── Round history ──
+
+function archiveCurrentRound() {
+  if (!roundHasScores(state.scores, +state.gameType)) return;
+  const snap = currentSnapshot();
+  const entry = { ...snap, editKey: state.round.editKey, mine: true, needsUpload: syncStatus !== 'conflict' };
+  state.archivedRounds.push(entry);
+  retryArchiveUploads();
+}
+
+// Final uploads of past rounds that did not reach the server (offline at Reset).
+async function retryArchiveUploads() {
+  for (const entry of state.archivedRounds || []) {
+    if (!entry.needsUpload || !entry.id || !entry.editKey) continue;
+    const result = await uploadSnapshot(entry, entry.editKey);
+    if (result !== 'error') { entry.needsUpload = false; persistState(); }
+  }
+}
+
+function pastRoundCard(r, kind, index) {
+  const total = r.totals && +r.gameType !== 6 ? r.totals.grand : null;
+  const cls = total > 0 ? 'positive' : total < 0 ? 'negative' : '';
+  const totalHtml = total === null ? '' : `<span class="past-round-total ${cls}">${total >= 0 ? '+' : ''}$${total}</span>`;
+  const who = kind === 'shared' ? `${escapeHtml(r.owner || 'Shared')}'s round · ` : '';
+  const status = r.final ? '' : ' · unfinished';
+  return `
+    <div class="past-round-card" data-kind="${kind}" data-index="${index}">
+      <button type="button" class="past-round-open" data-act="open">
+        <span class="past-round-header">
+          <span class="past-round-date">${who}${formatRoundDate(r.date)}${status}</span>
+          ${totalHtml}
+        </span>
+        <span class="past-round-players">${escapeHtml(r.players.map(p => p.name).join(', '))}</span>
+      </button>
+      <div class="past-round-actions">
+        <button type="button" class="past-round-btn" data-act="share">Share</button>
+        <button type="button" class="past-round-btn" data-act="file">Save file</button>
+      </div>
+    </div>`;
+}
+
+function renderPastRounds() {
+  const container = document.getElementById('pastRoundsSection');
+  const mine = state.archivedRounds || [];
+  const shared = state.sharedRounds || [];
+  if (!mine.length && !shared.length) { container.innerHTML = ''; return; }
+
+  let html = '';
+  if (mine.length) {
+    html += '<div class="past-rounds-title">My rounds</div>';
+    for (let i = mine.length - 1; i >= 0; i--) html += pastRoundCard(mine[i], 'mine', i);
+  }
+  if (shared.length) {
+    html += '<div class="past-rounds-title">Shared with me</div>';
+    shared.forEach((r, i) => { html += pastRoundCard(r, 'shared', i); });
+  }
+  container.innerHTML = html;
+
+  container.querySelectorAll('.past-round-card').forEach(card => {
+    const list = card.dataset.kind === 'mine' ? state.archivedRounds : state.sharedRounds;
+    const entry = list[+card.dataset.index];
+    card.querySelectorAll('[data-act]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.act;
+        if (act === 'file') saveRoundFile(entry);
+        else if (act === 'share') openShare({ kind: card.dataset.kind === 'mine' ? 'archive' : 'viewer', entry });
+        else if (card.dataset.kind === 'mine') enterRoundViewer(entry, 'archive');
+        else if (entry.id) openRoundLink(entry.id);
+        else enterRoundViewer(entry, 'file');
+      });
+    });
+  });
+}
+
+document.getElementById('openRoundFile').addEventListener('change', (e) => {
+  if (e.target.files[0]) openRoundFile(e.target.files[0]);
+  e.target.value = '';
+});
+
+// Viewer-mode renderer wrappers: draw the viewed round without touching this phone's state.
+function withViewerState(draw) {
+  if (!viewerState) return draw();
+  const own = state;
+  viewerState.activeGame = own.activeGame;
+  viewerState.activeMatch = own.activeMatch;
+  state = viewerState;
+  try {
+    if (+state.activeMatch >= getMatchups().length) state.activeMatch = 0;
+    draw();
+  } finally {
+    state = own;
+  }
+}
+
 const _renderMatches = renderMatches;
 const _renderDetail = renderDetail;
 const _renderSettlement = renderSettlement;
 const _renderScorecard = renderScorecard;
 const _renderTraditionalScorecard = renderTraditionalScorecard;
 
-renderMatches = function() {
-  if (viewerState) { const s = state; state = viewerState; _renderMatches(); state = s; }
-  else _renderMatches();
-};
-renderDetail = function() {
-  if (viewerState) { const s = state; state = viewerState; _renderDetail(); state = s; }
-  else _renderDetail();
-};
-renderSettlement = function() {
-  if (viewerState) { const s = state; state = viewerState; _renderSettlement(); state = s; }
-  else _renderSettlement();
-};
-renderScorecard = function() {
-  if (viewerState) {
-    const s = state; state = viewerState; _renderScorecard(); state = s;
-    document.querySelectorAll('.score-row').forEach(row => {
-      row.style.pointerEvents = 'none';
-      row.style.cursor = 'default';
-    });
-  } else _renderScorecard();
-};
-renderTraditionalScorecard = function() {
-  if (viewerState) { const s = state; state = viewerState; _renderTraditionalScorecard(); state = s; }
-  else _renderTraditionalScorecard();
-};
-
-// ── Round Archive ────────────────────────────────────────────────
-
-function archiveCurrentRound() {
-  const hasScores = state.scores.some(hole => hole.some(s => s !== null));
-  if (!hasScores) return;
-  if (!state.archivedRounds) state.archivedRounds = [];
-
-  let grand = 0;
-  const matchSummaries = [];
-  try {
-    getMatchups().forEach((m, mi) => {
-      let matchTotal = 0;
-      ['lowNet','aggregate'].forEach(game => {
-        matchTotal += buildLines(game, mi).filter(l => l.final).reduce((s, l) => s + (l.final.amount || 0), 0);
-      });
-      grand += matchTotal;
-      matchSummaries.push({ label: m.label, total: matchTotal });
-    });
-  } catch (_) {}
-
-  state.archivedRounds.push({
-    code: state.liveCode || null,
-    date: new Date().toISOString().slice(0, 10),
-    players: structuredClone(state.players.slice(0, +state.gameType)),
-    gameType: state.gameType, wheelA: state.wheelA, wheelB: state.wheelB,
-    baseBet: state.baseBet, maxPresses: state.maxPresses,
-    scores: structuredClone(state.scores),
-    summary: { grand, matches: matchSummaries }
+renderMatches = () => withViewerState(_renderMatches);
+renderDetail = () => withViewerState(_renderDetail);
+renderSettlement = () => withViewerState(_renderSettlement);
+renderTraditionalScorecard = () => withViewerState(_renderTraditionalScorecard);
+renderScorecard = () => withViewerState(() => {
+  _renderScorecard();
+  if (!viewerState) return;
+  document.querySelectorAll('.score-row').forEach(row => {
+    row.style.pointerEvents = 'none';
+    row.style.cursor = 'default';
   });
-}
-
-function renderPastRounds() {
-  const container = document.getElementById('pastRoundsSection');
-  const rounds = state.archivedRounds || [];
-  if (!rounds.length) { container.innerHTML = ''; return; }
-
-  let html = '<div class="past-rounds-title">Past Rounds</div>';
-  [...rounds].reverse().forEach((r, ri) => {
-    const idx = rounds.length - 1 - ri;
-    const names = r.players.map(p => p.name).join(', ');
-    const cls = r.summary.grand > 0 ? 'positive' : r.summary.grand < 0 ? 'negative' : '';
-    html += `
-      <div class="past-round-card" data-archive="${idx}">
-        <div class="past-round-header">
-          <span class="past-round-date">${r.date}${r.code ? ' \u00b7 ' + r.code : ''}</span>
-          <span class="past-round-total ${cls}">${r.summary.grand >= 0 ? '+' : ''}$${r.summary.grand}</span>
-        </div>
-        <div class="past-round-players">${names}</div>
-      </div>`;
-  });
-  container.innerHTML = html;
-
-  container.querySelectorAll('.past-round-card').forEach(card => {
-    card.addEventListener('click', () => {
-      const round = rounds[+card.dataset.archive];
-      const archivedState = {
-        ...structuredClone(defaultState),
-        players: structuredClone(round.players),
-        gameType: round.gameType, wheelA: round.wheelA, wheelB: round.wheelB,
-        baseBet: round.baseBet, maxPresses: round.maxPresses || 0,
-        scores: structuredClone(round.scores),
-      };
-      while (archivedState.players.length < 5) {
-        archivedState.players.push({name: `Player ${archivedState.players.length + 1}`, hcp: 18});
-      }
-      viewerCode = round.code || round.date;
-      viewerState = archivedState;
-      document.body.classList.add('viewer-mode');
-      const banner = document.getElementById('viewerBanner');
-      banner.classList.remove('hidden', 'stale', 'offline');
-      document.getElementById('viewerBannerText').textContent = `Viewing ${round.date}${round.code ? ' \u00b7 ' + round.code : ''} (archived)`;
-      switchTab('matches');
-    });
-  });
-}
+});
 
 // ── Feedback ──────────────────────────────────────────────────────
 
-const FEEDBACK_URL = 'https://waialae-wheel-feedback.defensebuilders.workers.dev/feedback';
+const FEEDBACK_URL = `${WORKER_URL}/feedback`;
 let feedbackType = 'feature';
 
 function openFeedback() {
@@ -1957,6 +2498,9 @@ function openFeedback() {
   document.getElementById('feedbackStatus').textContent = '';
   document.getElementById('feedbackStatus').className = 'feedback-status';
   document.getElementById('feedbackSubmit').disabled = false;
+  const hasRound = !!viewerSnap || roundHasScores(state.scores, +state.gameType);
+  document.getElementById('feedbackAttachRow').classList.toggle('hidden', !hasRound);
+  document.getElementById('feedbackAttach').checked = hasRound;
   feedbackType = 'feature';
   renderFeedbackPills();
 }
@@ -1997,10 +2541,22 @@ document.getElementById('feedbackSubmit').addEventListener('click', async () => 
   btn.textContent = 'Sending...';
 
   try {
+    let roundId = null;
+    let round = null;
+    if (document.getElementById('feedbackAttach').checked) {
+      if (viewerSnap) {
+        round = publicSnapshot(viewerSnap);
+        roundId = viewerSnap.id || null;
+      } else if (roundHasScores(state.scores, +state.gameType)) {
+        const synced = await flushSync();
+        round = currentSnapshot();
+        roundId = synced === 'ok' ? round.id : null;
+      }
+    }
     const res = await fetch(FEEDBACK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: feedbackType, message }),
+      body: JSON.stringify({ type: feedbackType, message, roundId, round }),
     });
     if (!res.ok) throw new Error('Failed');
     status.textContent = 'Sent! Thanks for the feedback.';
@@ -2141,12 +2697,14 @@ const reopenScorecard = !!state.scorecardOpen;
 switchTab(state.activeTab);
 if (reopenScorecard) openScorecard();
 
-// Check URL for ?r=CODE to auto-join a round
-(function() {
+// Open a round link (?round=<id>) or an old Go Live code (?r=CODE).
+(function openFromUrl() {
   const params = new URLSearchParams(window.location.search);
+  const id = params.get('round');
   const code = params.get('r');
-  if (code) {
-    document.getElementById('joinCode').value = code.toUpperCase();
-    document.getElementById('joinBtn').click();
-  }
+  const parsed = id ? parseRoundInput(id) : null;
+  if (parsed?.kind === 'link') openRoundLink(parsed.id, { fromUrl: true });
+  else if (code) openLegacyCode(code.toUpperCase(), { fromUrl: true });
 })();
+
+scheduleSync();
