@@ -302,11 +302,17 @@ function matchupsFor(n, names, wheelA, wheelB) {
   }));
 }
 
-// Card title: 6-player names the teams, 4-player names the players, wheel numbers the match.
-function matchTitle(m, mi) {
-  if (+state.gameType === 6) return m.pairing.replace(/\b([ABC])\b/g, 'Team $1');
-  if (+state.gameType === 4) return m.label;
-  return `Match ${mi + 1}`;
+// Match titles use player names; initials when the names are too long for one line.
+const MATCH_TITLE_MAX = 30;
+function nameInitials(name) {
+  return String(name).trim().split(/\s+/).filter(Boolean).map(w => w[0].toUpperCase()).join('');
+}
+function matchInitials(m, names) {
+  const team = t => t.map(i => nameInitials(names[i] || `P${i + 1}`)).join('');
+  return `${team(m.teamA)} vs ${team(m.teamB)}`;
+}
+function matchTitle(m, names) {
+  return m.label.length <= MATCH_TITLE_MAX ? m.label : matchInitials(m, names);
 }
 
 function getMatchups() {
@@ -1231,10 +1237,10 @@ function renderMatchCards() {
     html += `
       <div class="match-card" data-match="${mi}">
         <div class="match-card-header">
-          <span class="match-card-title">${escapeHtml(matchTitle(m, mi))}</span>
+          <span class="match-card-title">${escapeHtml(matchTitle(m, state.players.map(p => p.name)))}</span>
           <span class="match-card-amount ${amtCls}">${matchTotal >= 0 ? '+' : ''}$${matchTotal}</span>
         </div>
-        ${+state.gameType === 4 ? '' : `<div class="match-card-teams">${escapeHtml(m.label)}</div>`}
+        ${matchTitle(m, state.players.map(p => p.name)) === m.label ? '' : `<div class="match-card-teams">${escapeHtml(m.label)}</div>`}
         <div class="match-card-games">
           <div class="game-badge">
             <span class="game-badge-label">Low Net</span>
@@ -1324,8 +1330,8 @@ function renderMatchPills() {
   const matches = getMatchups();
   let html = '';
   matches.forEach((m, i) => {
-    const pill = +state.gameType === 6 ? m.pairing : `Match ${i + 1}`;
-    html += `<button class="pill ${i === +state.activeMatch ? 'active' : ''}" data-value="${i}">${pill}</button>`;
+    const pill = matches.length > 1 ? matchInitials(m, state.players.map(p => p.name)) : 'Match';
+    html += `<button class="pill ${i === +state.activeMatch ? 'active' : ''}" data-value="${i}" title="${escapeHtml(m.label)}">${escapeHtml(pill)}</button>`;
   });
   container.innerHTML = html;
   container.querySelectorAll('.pill').forEach(p => {
@@ -1525,11 +1531,11 @@ function renderSettlement() {
     html += `
       <div class="settlement-match" data-match="${md.index}">
         <div class="settlement-match-header">
-          <span class="settlement-match-title">${escapeHtml(matchTitle(md.match, md.index))}</span>
+          <span class="settlement-match-title">${escapeHtml(matchTitle(md.match, state.players.map(p => p.name)))}</span>
           <span class="settlement-match-amount ${amtCls}">${md.total >= 0 ? '+' : ''}$${md.total}</span>
         </div>
         <div class="settlement-match-body">
-          ${+state.gameType === 4 ? '' : `<div class="settlement-match-teams">${escapeHtml(md.match.label)}</div>`}`;
+          ${matchTitle(md.match, state.players.map(p => p.name)) === md.match.label ? '' : `<div class="settlement-match-teams">${escapeHtml(md.match.label)}</div>`}`;
 
     ['lowNet','aggregate'].forEach(game => {
       const gd = md.games[game];
@@ -1589,7 +1595,7 @@ function renderSettlement() {
       lines.push(`${sideLabel}: ${grand >= 0 ? '+' : ''}$${grand}`);
     }
     matchData.forEach(md => {
-      const title = matchTitle(md.match, md.index);
+      const title = matchTitle(md.match, state.players.map(p => p.name));
       const who = title === md.match.label ? title : `${title} (${md.match.label})`;
       lines.push(`${who}: ${md.total >= 0 ? '+' : ''}$${md.total}`);
     });
