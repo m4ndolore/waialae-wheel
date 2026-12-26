@@ -157,6 +157,84 @@ eq('erased press keeps state', settlementLineCopy({
   eq('calculator spec example total', r.total, 30);
 }
 
+eval(extractFn('settlementWhy'));
+eq('why won nine', settlementWhy({
+  name: 'Front', kind: 'main', final: { state: 'settled', amount: 10 }
+}), 'Won this nine');
+eq('why lost nine', settlementWhy({
+  name: 'Back', kind: 'main', final: { state: 'settled', amount: -10 }
+}), 'Lost this nine');
+eq('why tied nine', settlementWhy({
+  name: 'Front', kind: 'main', final: { state: 'settled', amount: 0 }
+}), 'Tied this nine');
+eq('why overall won', settlementWhy({
+  name: 'Overall', kind: 'main', final: { state: 'settled', amount: 20 }
+}), 'Won the 18');
+eq('why press dead on back', settlementWhy({
+  name: 'Front Press 1', kind: 'press', final: { state: 'erased (lost back)', amount: 0 }
+}), 'Lost the back. Press is dead.');
+eq('why doubled at 18', settlementWhy({
+  name: 'Front Press 1', kind: 'press', note: 'doubled at 9',
+  final: { state: 'doubled at 18', amount: 40 }
+}), 'Doubled at 9 and at 18');
+eq('why paid at 18 carried', settlementWhy({
+  name: 'Front Press 1', kind: 'press', note: 'carried at 9', carried: true,
+  final: { state: 'paid at 18', amount: 10 }
+}), 'Carried from the front. Pays as-is.');
+eq('why cap', settlementWhy({
+  name: 'Press-out cap', kind: 'adjustment', final: { state: 'no press-out', amount: 10 }
+}), 'Back nine cannot reverse the winner');
+eq('why erased at 9', settlementWhy({
+  name: 'Front Press 1', kind: 'press', final: { state: 'erased at 9', amount: 0 }
+}), 'Lost 9. Off the card.');
+
+eval(extractFn('settlementLineKey'));
+eq('line key', settlementLineKey(0, 'lowNet', 'Front Press 1'), '0:lowNet:Front Press 1');
+eval(extractFn('markChipAmounts'));
+eq('chip amounts at $10', markChipAmounts(10), [-40, -20, -10, 0, 10, 20, 40]);
+
+eval(extractFn('setSettlementMark'));
+eval(extractFn('receiptTotal'));
+eval(extractFn('settlementMarksPayload'));
+{
+  let marks = {};
+  marks = setSettlementMark(marks, '0:lowNet:Front Press 1', 0);
+  eq('set mark', marks['0:lowNet:Front Press 1'].amount, 0);
+  marks = setSettlementMark(marks, '0:lowNet:Front Press 1', 0);
+  eq('same amount keeps the mark', Object.keys(marks).length, 1);
+  marks = setSettlementMark(marks, '0:lowNet:Front Press 1', null);
+  eq('null clears the mark', marks, {});
+}
+
+{
+  const lines = [
+    { name: 'Front', final: { amount: 10 } },
+    { name: 'Front Press 1', final: { amount: 20 } },
+    { name: 'Overall', final: { amount: 20 } },
+  ];
+  eq('app total ignores missing marks', receiptTotal(lines, {}, 0, 'lowNet'), 50);
+  const marks = setSettlementMark({}, '0:lowNet:Front Press 1', 0);
+  eq('marked total uses Magoo amount on that line', receiptTotal(lines, marks, 0, 'lowNet'), 30);
+  eq('payload names the app and the mark', settlementMarksPayload(marks, [{
+    index: 0,
+    games: {
+      lowNet: {
+        lines: [
+          { name: 'Front Press 1', kind: 'press', status: { 9: 2 }, end: 9, note: 'doubled at 9',
+            final: { state: 'doubled at 18', amount: 20 } },
+        ]
+      }
+    }
+  }]), [{
+    match: 0,
+    game: 'lowNet',
+    line: 'Front Press 1',
+    app: 20,
+    marked: 0,
+    why: 'Doubled at 9 and at 18',
+  }]);
+}
+
 if (failed) {
   console.error('\n' + failed + ' failed');
   process.exit(1);

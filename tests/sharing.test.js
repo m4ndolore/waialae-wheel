@@ -90,6 +90,8 @@ const now = new Date(2026, 11, 20, 14, 31);
   eq('snapshot trims score rows', snap.scores[0], [4, 5, 4, 6]);
   eq('snapshot never carries the edit key', JSON.stringify(snap).includes('secret-key'), false);
   eq('snapshot leaves out saved groups and history', ['savedGroups', 'archivedRounds', 'activeTab'].some(k => k in snap), false);
+  s.settlementMarks = { '0:lowNet:Front': { amount: 0 } };
+  eq('snapshot leaves out settlement marks', 'settlementMarks' in buildRoundSnapshot(s, null, now), false);
   eq('snapshot ids and flags', [snap.id, snap.v, snap.final, snap.rulesVersion, snap.owner], ['abcd2345', 1, false, RULES_VERSION, 'Magoo']);
   eq('snapshot date is local', snap.date, '2026-12-20');
   const later = buildRoundSnapshot(s, { grand: 50, matches: [] }, new Date(now.getTime() + 60000));

@@ -185,6 +185,7 @@
         <div class="card-label">This round</div>
         <p class="calc-hint">Pays from the scores you entered.</p>
         <div class="grand-total-card" id="settlementGrandTotal"></div>
+        <p class="calc-hint" id="settleWalkHint"></p>
         <div id="settlementMatches"></div>
         <button class="btn-share" id="shareBtn">Copy Summary</button>
       </div>
@@ -250,6 +251,24 @@
       <button class="numpad-key" data-key="0">0</button>
       <button class="numpad-key numpad-next" data-key="next">&rarr;</button>
     </div>
+  </div>
+
+  <div class="feedback-backdrop feedback-hidden" id="markBackdrop"></div>
+  <div class="feedback-panel mark-sheet feedback-hidden" id="markSheet" inert aria-hidden="true" role="dialog" aria-labelledby="markTitle">
+    <div class="feedback-title" id="markTitle">This line</div>
+    <p class="mark-app" id="markApp"></p>
+    <p class="mark-why" id="markWhy"></p>
+    <div class="mark-chips" id="markChips"></div>
+    <div class="mark-other">
+      <span class="mark-other-label">Other</span>
+      <div class="bet-stepper">
+        <button type="button" class="stepper-btn" id="markMinus">-</button>
+        <span class="stepper-value" id="markOtherValue">$0</span>
+        <button type="button" class="stepper-btn" id="markPlus">+</button>
+      </div>
+    </div>
+    <button type="button" class="share-action-btn" id="markClear">Use the app's number</button>
+    <button type="button" class="feedback-submit" id="markDone">Done</button>
   </div>
 
   <!-- Feedback -->

@@ -34,7 +34,8 @@ const defaultState = {
   },
   scores: blankScores(6),
   savedGroups: [],
-  scorecardOpen: false
+  scorecardOpen: false,
+  settlementMarks: {}
 };
 
 let state = JSON.parse(localStorage.getItem('waialaeWheelTrackerV2') || 'null') || structuredClone(defaultState);
@@ -376,6 +377,84 @@ function settlementLineCopy(line) {
   else if (!line.final || line.final.state === 'settled' || line.final.state === 'pushed at 18' || line.final.state === 'pushed at 9') right = 'Push';
   else right = line.final.state;
   return { left, right };
+}
+
+function settlementWhy(line) {
+  if (!line || !line.final) return '';
+  const name = line.name || '';
+  const amount = line.final.amount || 0;
+  if (line.kind === 'adjustment') return 'Back nine cannot reverse the winner';
+  if (name === 'Overall') {
+    if (amount > 0) return 'Won the 18';
+    if (amount < 0) return 'Lost the 18';
+    return 'Tied the 18';
+  }
+  if (line.kind === 'main') {
+    if (amount > 0) return 'Won this nine';
+    if (amount < 0) return 'Lost this nine';
+    return 'Tied this nine';
+  }
+  const s = line.final.state;
+  if (s === 'pushed at 9') return 'Tied at 9. Closed.';
+  if (s === 'pushed at 18') return 'Tied at 18. Closed.';
+  if (s === 'erased at 9') return 'Lost 9. Off the card.';
+  if (s === 'erased at 18') return 'Lost 18. Off the card.';
+  if (s === 'erased (lost back)') return 'Lost the back. Press is dead.';
+  if (s === 'doubled at 18') {
+    return (line.note || '').includes('doubled at 9') ? 'Doubled at 9 and at 18' : 'Doubled at 18';
+  }
+  if (s === 'paid at 18') {
+    return line.carried || (line.note || '').includes('carried')
+      ? 'Carried from the front. Pays as-is.'
+      : 'Pays at face';
+  }
+  if (s === 'doubled at 9') return 'Doubled at 9';
+  return '';
+}
+
+function settlementLineKey(matchIndex, game, lineName) {
+  return `${matchIndex}:${game}:${lineName}`;
+}
+
+function setSettlementMark(marks, key, amount) {
+  const next = { ...(marks || {}) };
+  if (amount === null || amount === undefined) {
+    delete next[key];
+    return next;
+  }
+  next[key] = { amount };
+  return next;
+}
+
+function receiptTotal(lines, marks, matchIndex, game) {
+  return (lines || []).reduce((sum, line) => {
+    const app = line.final ? (line.final.amount || 0) : 0;
+    const mark = marks && marks[settlementLineKey(matchIndex, game, line.name)];
+    return sum + (mark ? mark.amount : app);
+  }, 0);
+}
+
+function settlementMarksPayload(marks, matchData) {
+  const out = [];
+  (matchData || []).forEach(md => {
+    ['lowNet', 'aggregate'].forEach(game => {
+      const lines = md.games?.[game]?.lines || [];
+      lines.forEach(line => {
+        const key = settlementLineKey(md.index, game, line.name);
+        const mark = marks && marks[key];
+        if (!mark) return;
+        out.push({
+          match: md.index,
+          game,
+          line: line.name,
+          app: line.final ? (line.final.amount || 0) : 0,
+          marked: mark.amount,
+          why: settlementWhy(line),
+        });
+      });
+    });
+  });
+  return out;
 }
 
 function runSegment(game, matchIndex, name, start, end, value, pressable) {
@@ -1505,10 +1584,25 @@ function renderDetailLines() {
 
 // ── Settlement Tab ────────────────────────────────────────────────
 
+let lastSettleMatchData = [];
+let settleExpanded = new Set();
+let markTarget = null;
+let markOtherAmount = 0;
+
+function settlementLineHeading(line) {
+  const endVal = line.kind !== 'adjustment' && line.status && line.end != null
+    ? line.status[line.end]
+    : undefined;
+  const standing = endVal === undefined ? '' : ' ' + st(endVal);
+  return line.name + standing;
+}
+
 function renderSettlement() {
   const matches = getMatchups();
   let grand = 0;
   const matchData = [];
+  const marks = state.settlementMarks || {};
+  const canMark = !viewerSnap;
 
   matches.forEach((m, mi) => {
     let matchTotal = 0;
@@ -1523,6 +1617,20 @@ function renderSettlement() {
     grand += matchTotal;
     matchData.push({ match: m, index: mi, total: matchTotal, games });
   });
+  lastSettleMatchData = matchData;
+
+  Object.keys(marks).forEach(k => {
+    const mi = parseInt(k, 10);
+    if (!Number.isNaN(mi)) settleExpanded.add(mi);
+  });
+  if (settleExpanded.size === 0 && matchData.length === 1) settleExpanded.add(0);
+
+  const markCount = Object.keys(marks).length;
+  let youGrand = 0;
+  matchData.forEach(md => {
+    youGrand += receiptTotal(md.games.lowNet.lines, marks, md.index, 'lowNet');
+    youGrand += receiptTotal(md.games.aggregate.lines, marks, md.index, 'aggregate');
+  });
 
   const gtContainer = document.getElementById('settlementGrandTotal');
   const sideLabel = +state.gameType === 4
@@ -1532,18 +1640,27 @@ function renderSettlement() {
     renderPlayerLedger(gtContainer, 'By player');
   } else {
     const cls = grand > 0 ? 'positive' : grand < 0 ? 'negative' : 'zero';
+    const youCls = youGrand > 0 ? 'positive' : youGrand < 0 ? 'negative' : 'zero';
     gtContainer.innerHTML = `
     <div class="grand-amount ${cls}">${grand >= 0 ? '+' : ''}$${grand}</div>
-    <div class="grand-subtitle">${sideLabel} total</div>`;
+    <div class="grand-subtitle">${sideLabel} total</div>
+    ${markCount ? `<div class="settle-you-said ${youCls}">You said ${moneySigned(youGrand)}</div>` : ''}`;
   }
 
-  // Match breakdowns
+  const hint = document.getElementById('settleWalkHint');
+  if (hint) {
+    if (!canMark) hint.textContent = '';
+    else if (markCount) hint.textContent = `You marked ${markCount} line${markCount === 1 ? '' : 's'}. Send with Feedback. The app total stays the same.`;
+    else hint.textContent = 'Open a match. Tap a dollar if the app has it wrong.';
+  }
+
   const container = document.getElementById('settlementMatches');
   let html = '';
   matchData.forEach((md) => {
     const amtCls = md.total > 0 ? 'positive' : md.total < 0 ? 'negative' : '';
+    const expanded = settleExpanded.has(md.index) ? ' expanded' : '';
     html += `
-      <div class="settlement-match" data-match="${md.index}">
+      <div class="settlement-match${expanded}" data-match="${md.index}">
         <div class="settlement-match-header">
           <span class="settlement-match-title">${escapeHtml(matchTitle(md.match, state.players.map(p => p.name)))}</span>
           <span class="settlement-match-amount ${amtCls}">${md.total >= 0 ? '+' : ''}$${md.total}</span>
@@ -1555,26 +1672,42 @@ function renderSettlement() {
       const gd = md.games[game];
       const gCls = gd.total > 0 ? 'positive' : gd.total < 0 ? 'negative' : '';
       const gameName = game === 'lowNet' ? 'Low Net' : 'Aggregate';
+      const youGame = receiptTotal(gd.lines, marks, md.index, game);
+      const youDiffers = youGame !== gd.total;
       html += `
         <div class="settlement-game-section">
           <div class="settlement-game-title">${gameName}</div>`;
       gd.lines.forEach(l => {
-        const wiped = l.final.amount === 0 && l.kind === 'press';
+        const key = settlementLineKey(md.index, game, l.name);
+        const mark = marks[key];
+        const why = settlementWhy(l);
+        const heading = settlementLineHeading(l);
         const doubled = l.note && l.note.includes('doubled');
-        const lCls = l.kind === 'adjustment' ? 'adjustment' : wiped ? 'wiped' : doubled ? 'doubled' : '';
+        const lCls = [
+          l.kind === 'adjustment' ? 'adjustment' : '',
+          doubled ? 'doubled' : '',
+          mark ? 'marked' : '',
+          canMark ? 'tappable' : '',
+        ].filter(Boolean).join(' ');
         const aCls = l.final.amount > 0 ? 'positive' : l.final.amount < 0 ? 'negative' : '';
-        const copy = settlementLineCopy(l);
+        const tag = canMark ? 'button' : 'div';
+        const tap = canMark ? ` type="button" data-mark-match="${md.index}" data-mark-game="${game}" data-mark-line="${escapeHtml(l.name)}"` : '';
         html += `
-          <div class="settlement-line ${lCls}">
-            <span>${copy.left}</span>
-            <span class="${aCls}">${copy.right}</span>
-          </div>`;
+          <${tag} class="settlement-line ${lCls}"${tap}>
+            <span class="settlement-line-text">
+              <span class="settlement-line-name">${escapeHtml(heading)}</span>
+              ${why ? `<span class="settlement-line-why">${escapeHtml(why)}</span>` : ''}
+              ${mark ? `<span class="settle-you-said">You said ${moneySigned(mark.amount)}</span>` : ''}
+            </span>
+            <span class="settlement-line-amt ${aCls}">${moneySigned(l.final.amount || 0)}</span>
+          </${tag}>`;
       });
       html += `
           <div class="settlement-subtotal">
             <span>${gameName} total</span>
-            <span class="${gCls}">${gd.total >= 0 ? '+' : ''}$${gd.total}</span>
+            <span class="${gCls}">${moneySigned(gd.total)}</span>
           </div>
+          ${youDiffers ? `<div class="settlement-subtotal settle-you-row"><span>You said</span><span>${moneySigned(youGame)}</span></div>` : ''}
         </div>`;
     });
 
@@ -1592,11 +1725,24 @@ function renderSettlement() {
 
   container.querySelectorAll('.settlement-match-header').forEach(header => {
     header.addEventListener('click', () => {
-      header.closest('.settlement-match').classList.toggle('expanded');
+      const card = header.closest('.settlement-match');
+      card.classList.toggle('expanded');
+      const idx = +card.dataset.match;
+      if (card.classList.contains('expanded')) settleExpanded.add(idx);
+      else settleExpanded.delete(idx);
+    });
+  });
+  container.querySelectorAll('[data-mark-line]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openMarkSheet(+btn.dataset.markMatch, btn.dataset.markGame, btn.dataset.markLine);
     });
   });
 
-  // Share button
+  bindShareSummary(matchData, grand, sideLabel);
+}
+
+function bindShareSummary(matchData, grand, sideLabel) {
   document.getElementById('shareBtn').onclick = () => {
     const lines = [`Waialae Game — ${new Date().toLocaleDateString()}`];
     if (+state.gameType === 6) {
@@ -1625,6 +1771,78 @@ function renderSettlement() {
       });
     }
   };
+}
+
+function findSettledLine(matchIndex, game, lineName) {
+  const md = lastSettleMatchData.find(m => m.index === matchIndex);
+  return (md && md.games[game] && md.games[game].lines.find(l => l.name === lineName)) || null;
+}
+
+function markChipAmounts(stake) {
+  const s = stake || 10;
+  return [0, -s, s, -2 * s, 2 * s, -4 * s, 4 * s]
+    .filter((n, i, a) => a.indexOf(n) === i)
+    .sort((a, b) => a - b);
+}
+
+function renderMarkChips(current) {
+  const chips = document.getElementById('markChips');
+  chips.innerHTML = markChipAmounts(state.baseBet || 10).map(n => {
+    const active = n === current ? ' active' : '';
+    return `<button type="button" class="pill${active}" data-mark-amt="${n}">${moneySigned(n)}</button>`;
+  }).join('');
+  document.getElementById('markOtherValue').textContent = moneySigned(markOtherAmount);
+}
+
+function openMarkSheet(matchIndex, game, lineName) {
+  if (viewerSnap) return;
+  const line = findSettledLine(matchIndex, game, lineName);
+  if (!line || !line.final) return;
+  markTarget = { matchIndex, game, lineName };
+  const app = line.final.amount || 0;
+  const key = settlementLineKey(matchIndex, game, lineName);
+  const mark = (state.settlementMarks || {})[key];
+  markOtherAmount = mark ? mark.amount : app;
+  document.getElementById('markTitle').textContent = settlementLineHeading(line);
+  document.getElementById('markApp').textContent = 'App has ' + moneySigned(app);
+  document.getElementById('markWhy').textContent = settlementWhy(line);
+  renderMarkChips(markOtherAmount);
+  syncViewportHeight();
+  document.body.classList.add('feedback-open');
+  const panel = document.getElementById('markSheet');
+  panel.classList.remove('feedback-hidden');
+  panel.removeAttribute('inert');
+  panel.setAttribute('aria-hidden', 'false');
+  document.getElementById('markBackdrop').classList.remove('feedback-hidden');
+}
+
+function closeMarkSheet() {
+  const panel = document.getElementById('markSheet');
+  panel.classList.add('feedback-hidden');
+  panel.setAttribute('inert', '');
+  panel.setAttribute('aria-hidden', 'true');
+  document.getElementById('markBackdrop').classList.add('feedback-hidden');
+  markTarget = null;
+  if (document.getElementById('feedbackPanel').classList.contains('feedback-hidden')) {
+    document.body.classList.remove('feedback-open');
+  }
+}
+
+function applySettlementMark(amountOrNull) {
+  if (!markTarget || viewerSnap) return;
+  const line = findSettledLine(markTarget.matchIndex, markTarget.game, markTarget.lineName);
+  const app = line && line.final ? (line.final.amount || 0) : 0;
+  const stored = amountOrNull === null || amountOrNull === app ? null : amountOrNull;
+  const key = settlementLineKey(markTarget.matchIndex, markTarget.game, markTarget.lineName);
+  state.settlementMarks = setSettlementMark(state.settlementMarks, key, stored);
+  save();
+  closeMarkSheet();
+  renderSettlement();
+}
+
+function currentMarksPayload() {
+  if (viewerSnap) return [];
+  return settlementMarksPayload(state.settlementMarks, lastSettleMatchData);
 }
 
 // ── QR Code Rendering ────────────────────────────────────────────
@@ -1907,6 +2125,9 @@ function ensureRoundFields(s) {
   s.sharedRounds = Array.isArray(s.sharedRounds) ? s.sharedRounds.map(sanitizeSnapshot) : [];
   // This phone's own rounds; renderers escape names, so nothing is stripped here.
   s.archivedRounds = (Array.isArray(s.archivedRounds) ? s.archivedRounds : []).map(migrateArchiveEntry);
+  if (!s.settlementMarks || typeof s.settlementMarks !== 'object' || Array.isArray(s.settlementMarks)) {
+    s.settlementMarks = {};
+  }
   delete s.liveCode;
 }
 
@@ -2528,8 +2749,27 @@ document.querySelectorAll('#feedbackTypePills .pill').forEach(p => {
   });
 });
 
+document.getElementById('markBackdrop').addEventListener('click', closeMarkSheet);
+document.getElementById('markDone').addEventListener('click', () => applySettlementMark(markOtherAmount));
+document.getElementById('markClear').addEventListener('click', () => applySettlementMark(null));
+document.getElementById('markChips').addEventListener('click', e => {
+  const btn = e.target.closest('[data-mark-amt]');
+  if (!btn) return;
+  applySettlementMark(+btn.dataset.markAmt);
+});
+document.getElementById('markMinus').addEventListener('click', () => {
+  markOtherAmount -= (state.baseBet || 10);
+  renderMarkChips(markOtherAmount);
+});
+document.getElementById('markPlus').addEventListener('click', () => {
+  markOtherAmount += (state.baseBet || 10);
+  renderMarkChips(markOtherAmount);
+});
+
 document.getElementById('feedbackSubmit').addEventListener('click', async () => {
-  const message = document.getElementById('feedbackMessage').value.trim();
+  const marks = currentMarksPayload();
+  let message = document.getElementById('feedbackMessage').value.trim();
+  if (!message && marks.length) message = 'Settlement marks: ' + marks.length + ' line' + (marks.length === 1 ? '' : 's') + '.';
   if (!message) return;
 
   const btn = document.getElementById('feedbackSubmit');
@@ -2540,7 +2780,8 @@ document.getElementById('feedbackSubmit').addEventListener('click', async () => 
   try {
     let roundId = null;
     let round = null;
-    if (document.getElementById('feedbackAttach').checked) {
+    const attach = document.getElementById('feedbackAttach').checked || marks.length > 0;
+    if (attach) {
       if (viewerSnap) {
         round = publicSnapshot(viewerSnap);
         roundId = viewerSnap.id || null;
@@ -2553,7 +2794,7 @@ document.getElementById('feedbackSubmit').addEventListener('click', async () => 
     const res = await fetch(FEEDBACK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: feedbackType, message, roundId, round }),
+      body: JSON.stringify({ type: feedbackType, message, roundId, round, marks: marks.length ? marks : undefined }),
     });
     if (!res.ok) throw new Error('Failed');
     status.textContent = 'Sent! Thanks for the feedback.';
