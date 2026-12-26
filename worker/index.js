@@ -41,7 +41,7 @@ export default {
     if (request.method === 'POST' && url.pathname === '/feedback') {
       try {
         const body = await request.json();
-        const { type, message, roundId, round } = body;
+        const { type, message, roundId, round, marks } = body;
 
         if (!type || !message || !message.trim()) {
           return json({ error: 'type and message required' }, 400);
@@ -64,6 +64,7 @@ export default {
           message: message.trim(),
           roundId: roundId || null,
           round: hasRound ? round : null,
+          marks: Array.isArray(marks) ? marks : null,
           timestamp: new Date().toISOString(),
           userAgent: request.headers.get('user-agent') || '',
         };

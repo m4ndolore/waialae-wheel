@@ -1337,10 +1337,74 @@ header h1 {
 .settlement-line {
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
   padding: 4px 0;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
+button.settlement-line {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+.settlement-line.tappable {
+  min-height: 44px;
+  align-items: center;
+  padding: 8px 6px;
+  margin: 0 -6px;
+  border-radius: 8px;
+  transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1), background 120ms ease-out;
+}
+.settlement-line.tappable:active {
+  transform: scale(0.98);
+  background: var(--cream);
+}
+.settlement-line.marked {
+  background: rgba(201, 162, 39, 0.12);
+}
+.settlement-line-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.settlement-line-name { font-weight: 600; }
+.settlement-line-why {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--walnut-light);
+  line-height: 1.3;
+}
+.settlement-line-amt {
+  flex-shrink: 0;
+  font-weight: 700;
+}
+.settlement-line-text .settle-you-said {
+  margin-top: 0;
+  font-size: 12px;
+}
+.settle-you-said {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--gold-dim);
+}
+.settle-you-row { font-weight: 700; color: var(--gold-dim); }
+.grand-total-card .settle-you-said { font-size: 15px; }
 .settlement-line.wiped {
   text-decoration: line-through;
   color: var(--walnut-light);
@@ -1590,6 +1654,73 @@ header h1 {
 }
 .feedback-status.success { color: var(--green-muted); }
 .feedback-status.error { color: var(--burgundy); }
+
+.mark-sheet .mark-app {
+  text-align: center;
+  font-weight: 700;
+  font-size: 16px;
+  margin: 0 0 4px;
+}
+.mark-sheet .mark-why {
+  text-align: center;
+  font-size: 14px;
+  color: var(--walnut-light);
+  margin: 0 0 14px;
+  line-height: 1.35;
+}
+.mark-chips {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.mark-chips .pill {
+  flex: none;
+  min-height: 44px;
+  padding: 10px 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--cream);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1), background 120ms ease-out, color 120ms ease-out;
+}
+.mark-chips .pill:active { transform: scale(0.97); }
+.mark-chips .pill.active {
+  background: var(--green-deep);
+  color: var(--gold);
+  border-color: var(--green-deep);
+}
+.mark-other {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.mark-other-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--walnut-light);
+}
+.mark-sheet .bet-stepper { margin: 0; }
+.mark-sheet .stepper-btn {
+  width: 44px;
+  height: 44px;
+  font-size: 22px;
+}
+.mark-sheet .stepper-value {
+  font-size: 24px;
+  min-width: 88px;
+}
+.mark-sheet #markClear {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+}
+.mark-sheet .feedback-submit { margin-top: 0; }
 
 /* Bottom Nav */
 .bottom-nav {

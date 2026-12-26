@@ -84,6 +84,14 @@ const snap = (extra = {}) => ({ v: 1, id: 'abcd2345', players: [{ name: 'Magoo',
   const withRound = [...e.FEEDBACK.m.values()].map(v => JSON.parse(v.value)).find(x => x.message === 'with snapshot');
   eq('feedback keeps round snapshot', withRound.round.scores, [[4]]);
 
+  r = await call(e, 'POST', '/feedback', { body: {
+    type: 'bug', message: 'press should be $0', roundId: 'abcd2345',
+    marks: [{ match: 0, game: 'lowNet', line: 'Front Press 1', app: 20, marked: 0 }],
+  } });
+  eq('feedback with marks', r.status, 200);
+  const withMarks = [...e.FEEDBACK.m.values()].map(v => JSON.parse(v.value)).find(x => x.message === 'press should be $0');
+  eq('feedback keeps marks', withMarks.marks, [{ match: 0, game: 'lowNet', line: 'Front Press 1', app: 20, marked: 0 }]);
+
   r = await call(e, 'POST', '/feedback', { body: { type: 'bug', message: 'big', round: { players: [], scores: ['x'.repeat(70000)] } } });
   eq('oversize round 413', r.status, 413);
 
@@ -95,7 +103,7 @@ const snap = (extra = {}) => ({ v: 1, id: 'abcd2345', players: [{ name: 'Magoo',
   r = await call(e, 'GET', '/feedback', { headers: { Authorization: 'Bearer wrong' } });
   eq('feedback list wrong token', r.status, 401);
   r = await call(e, 'GET', '/feedback', { headers: { Authorization: 'Bearer admin-secret-token' } });
-  eq('feedback list with token', [r.status, (await r.json()).length], [200, 2]);
+  eq('feedback list with token', [r.status, (await r.json()).length], [200, 3]);
 
   const noToken = { ...env(), ADMIN_TOKEN: undefined };
   r = await call(noToken, 'GET', '/feedback', { headers: { Authorization: 'Bearer undefined' } });
